@@ -2267,12 +2267,14 @@ PROBE void probe_ck_drag(int32_t kind, int32_t left, int32_t right) {
 
 PROBE void probe_ck_no_icon() { logFields.dragIcon = nullptr; }
 
-// The inventory blocks' corners (tests/differential/test_logistics_invblock.py): kind 0 mech, 1 pilot, k its place in the test's list
+// The inventory blocks' corners (tests/differential/test_logistics_invblock.py, _invblock2.py): kind 0 mech, 1 pilot, 2 vehicle, 3 component, k its place in the test's list
 PROBE void probe_ivc_drag(int32_t kind, int32_t left, int32_t right) {
   if (kind == 0) invBlockDrag.mechDragging = left, invBlockDrag.mechSelling = right;
   if (kind == 1) invBlockDrag.pilotDragging = left, invBlockDrag.pilotSelling = right;
+  if (kind == 2) invBlockDrag.vehicleDragging = left, invBlockDrag.vehicleSelling = right;
+  if (kind == 3) invBlockDrag.compDragging = left, invBlockDrag.compSelling = right;
 }
-// what: a mech's 0 required, 1 pilot, 4 base cost; a pilot's 2 rank, 3 health * 10
+// what: a mech's 0 required, 1 pilot, 4 base cost; a pilot's 2 rank, 3 health * 10; 5 a vehicle's required; 6 an item's count
 PROBE void probe_ivc_set(int32_t what, int32_t k, int32_t value) {
   switch (what) {
     case 0: ivbMechs[size_t(k)]->required = value; break;
@@ -2280,14 +2282,20 @@ PROBE void probe_ivc_set(int32_t what, int32_t k, int32_t value) {
     case 2: ivbWarriors[size_t(k)]->rank = value; break;
     case 3: ivbWarriors[size_t(k)]->health = float(value) / 10.0f; break;
     case 4: ivbMechs[size_t(k)]->baseCost = value; break;
+    case 5: l17Vehicles[size_t(k)]->required = value; break;
+    case 6: l17Items[size_t(k)]->count = value; break;
     default: break;
   }
 }
-PROBE void probe_ivc_describe(int32_t kind, int32_t k, const char* text) {
-  (kind == 0 ? ivbMechs[size_t(k)]->description : ivbWarriors[size_t(k)]->description) = ivbCopy(text);
+static char*& ivcDescription(int32_t kind, int32_t k) {
+  if (kind == 0) return ivbMechs[size_t(k)]->description;
+  if (kind == 1) return ivbWarriors[size_t(k)]->description;
+  if (kind == 2) return l17Vehicles[size_t(k)]->description;
+  return l17Items[size_t(k)]->description;
 }
+PROBE void probe_ivc_describe(int32_t kind, int32_t k, const char* text) { ivcDescription(kind, k) = ivbCopy(text); }
 PROBE int32_t probe_ivc_digit(int32_t kind, int32_t k) {
-  const char* at = kind == 0 ? ivbMechs[size_t(k)]->description : ivbWarriors[size_t(k)]->description;
+  const char* at = ivcDescription(kind, k);
   return at == nullptr ? -1 : at[3];
 }
 PROBE void probe_ivc_deployed(int32_t k, int32_t mech, int32_t vehicle) {
@@ -2300,6 +2308,7 @@ PROBE void probe_ivc_mplayer(int32_t on) {
   events.MPlayer = on != 0 ? network : nullptr;
 }
 PROBE void probe_ivc_diagram(int32_t block) { reinterpret_cast<MechInventoryBlock*>(ivBlocks[size_t(block)])->deleteDiagram(); }
+PROBE void probe_ivc_vdraw(int32_t block) { reinterpret_cast<VehicleInventoryBlock*>(ivBlocks[size_t(block)])->draw(); }
 PROBE void probe_ivc_draw(int32_t block) { reinterpret_cast<PilotInventoryBlock*>(ivBlocks[size_t(block)])->drawBackground(); }
 
 // The vehicle repair blocks' event world (tests/differential/test_logistics_replists.py): each vehicle's brief block (+0xc8), a plain

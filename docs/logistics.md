@@ -690,7 +690,11 @@ random events (presses, moves, releases, keys, over the blocks, both panes, a me
 lab), scripted drops (a vehicle on the list pane with the lab's count at 15 and 16, a component on the selected mech with the
 free tonnage equal to, just under and over its weight), the two callbacks (sold or not) and redraws of every block, comparing the
 dialogs' calls, the drag globals, the deployed slots, the vehicles', mechs' (weights, battle value, carried components) and
-items' fields, the blocks' texts, the ticker, every port's pixels, both screens' pixels and the heap. `gui_logistics_l17_guards`
+items' fields, the blocks' texts, the ticker, every port's pixels, both screens' pixels and the heap. The first three rounds end
+with the corners, for each kind of block in a world of its own: keys with and without a parent, presses above and below the pane,
+drops on and just inside each side of both panes, a drop with no drag icon, a vehicle the mission needs, sales in network and solo
+games, the lab one short of full and full, each kind of weapon on each mech at its exact free tonnage and half a ton over,
+components a mech can't take or already has, no mech selected, and the blocks destroyed twice. `gui_logistics_l17_guards`
 (ASan) makes the blocks with no purchase screen and with one that has no port, for each form, and draws a dropped one.
 
 ## L19: the mech repair block's drawing and set-up (MC1-250)

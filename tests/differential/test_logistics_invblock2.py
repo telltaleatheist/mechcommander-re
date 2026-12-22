@@ -15,8 +15,14 @@ to later stories or to the sound, the dialogs (logged on both sides), the drag g
 deployed slots, the vehicles', the mechs' (weights, battle value, carried components) and the items' fields, the blocks' texts,
 the ticker, every port's pixels, the screens' pixels and the logistics heap.
 
+The first three rounds end with the corners, for the vehicles and for the components, in a world of its own for each: keys with and
+without a parent, presses above and below the pane, descriptions, drops on and just inside each side of both panes, a drop with no
+drag icon, a vehicle the mission needs, the sell dialogs in network and solo games, the lab one short of full and full, each kind of
+weapon on each mech at its exact free tonnage and half a ton over it, a component dropped on another mech's row, below the last
+one and with no mech selected, the components a mech can't take or already has, and the blocks destroyed twice and deleted.
+
 Left out: a missing screen, list or port (the original reads address 0; the port passes it, FIX (A),
-gui_logistics_l17_guards under the address sanitizer), a description on a vehicle or an item (the parser has its own tests).
+gui_logistics_l17_guards under the address sanitizer).
 """
 import ctypes
 import math
@@ -50,7 +56,7 @@ SIGS = {
     'probe_l17_setup': ([], None), 'probe_l17_world': ([], None), 'probe_l17_masters': ([I32, S], None),
     'probe_l17_tables': ([I32, P, P, S], None), 'probe_l17_mechfields': ([I32, ctypes.c_float, ctypes.c_float, I32, I32, I32], None),
     'probe_l17_vehicle': ([PI32], I32), 'probe_l17_counts': ([I32, I32], None), 'probe_l17_cur': ([I32, ctypes.c_float], None), 'probe_l17_item': ([PI32], I32), 'probe_l17_event': ([I32] * 6, None),
-    'probe_l17_sell': ([I32] * 5, None), 'probe_l17_dump': ([PI32], I32),
+    'probe_ivc_vdraw': ([I32], None), 'probe_l17_sell': ([I32] * 5, None), 'probe_l17_dump': ([PI32], I32),
 }
 ICONS = 4
 
@@ -546,19 +552,287 @@ class L17(bl.Blocks):
             self.seen['drops'] += 1
 
 
+class World(bl.Corners):
+    counts = None
+
+    def build(self, r, counts=None):
+        super().build(r, counts or self.counts)
+
+
+class Corners2(L17, World):
+    """What the random gestures leave out, in a world of its own after a round (bl.Corners' gestures, kind 2 vehicle, 3 component)"""
+    KINDS = bl.Corners.KINDS + ('vehicle', 'component')
+    LISTS = bl.Corners.LISTS + (((0x1c8, 0x1d0), 0xcc), ((0x214,), 0x44))
+    ABOUT = bl.Corners.ABOUT + (0x44, 0x34)
+    DRAGS = bl.Corners.DRAGS + ((VDRAG, VDRAG + 12), (CDRAG, CDRAG + 4))
+    DESTROY = bl.Corners.DESTROY + (0x006d7620, 0x006d8f30)
+    FORMS = (8, 9, 7, 0x10, 2, 0x11)
+    # The component's test of the inventory pane takes the list's height, and on the purchase screen its width too (0x6d9bf3, 0x6d9e02, 0x6d9e3b)
+    LOWS = tuple((bl.inv.INV_AT[0] + 0x20, bl.inv.INV_AT[1] + bl.inv.PANE_H - k) for k in (1, 0))
+    RIGHTS = tuple((bl.inv.INV_AT[0] + bl.inv.PANE_W - 0xd - k, bl.inv.LIST_AT[1] + bl.inv.PANE_H) for k in (1, 0))
+
+    def __init__(self):
+        super().__init__()
+        self.fitted = {form: 0 for form in self.FORMS[:3]}
+        self.seen.update(heavy=0, needed=0, seconds=0)
+
+    # --- the world, both sides ---
+    def nodes(self, kind):
+        return super().nodes(kind) if kind < 2 else self.vehicles if kind == 2 else self.items
+
+    def block_id(self, kind, k):
+        return super().block_id(kind, k) if kind < 3 else self.ids[self.o.r32(self.items[k] + 0x40)]
+
+    def event(self, kind, bid, typ, x, y, key):
+        self.l17_event(kind, bid, typ, x, y, key) if kind > 1 else super().event(kind, bid, typ, x, y, key)
+
+    def sell(self, which, sold, index, price):
+        self.l17_sell(0, sold, index, price, 0) if which == 2 else super().sell(which, sold, index, price)
+
+    def show(self, kind):
+        if kind < 2:
+            return super().show(kind)
+        self.invoke(3 if kind == 2 else 6, self.which)
+        self.invoke(11 if kind == 2 else 10, self.which, 0, 1)
+
+    def put(self, what, k, value):
+        if what < 5:
+            return super().put(what, k, value)
+        self.o.u32((self.vehicles if what == 5 else self.items)[k] + (0x7c if what == 5 else 0x2c), u(value))
+        self.probe.probe_ivc_set(what, k, value)
+
+    def master(self, mid):
+        """A component's form and tonnage, its pair's added to a form 8 or 9"""
+        tons = lambda i: struct.unpack_from('<f', self.masters, i * 0x84 + 0x3c)[0]  # noqa: E731
+        form = struct.unpack_from('<i', self.masters, mid * 0x84 + 8)[0]
+        return form, tons(mid) + (tons(self.masters[mid * 0x84 + 0x65]) if form in (8, 9) else 0.0)
+
+    def build(self, r, counts=None):
+        self.counts = counts
+        super().build(r)
+        self.counts, self.forms = None, {}
+        if counts is None:
+            return
+        repair = self.mkblock(bl.inv.GENERIC, 0xd3, 0x70, 0x600, ((0, 1), (2, 1)))
+        shot = [555, 1, r.randrange(0, 8), 50, 1234, 0, 0, 20, repair, 0] + [0, 5, 0, 5, 5] + [10, 10, 10, 0, 100] + [0, 0, 5, 5, 26]
+        head = self.o.r32(self.logistics + 0x1c8)
+        self.make_vehicle(shot, {head: self.vehicles[self.listed(2)[-1]]}, head)  # a location gone, one without armor, one never there
+        have = {self.o.read(a, 1)[0] for a in self.items}
+        for form in self.FORMS + (15,):  # one of each form, and a component only some mechs take
+            pool = [15] if form == 15 else [i for i in range(256) if self.master(i)[0] == form and not math.isnan(self.master(i)[1])
+                                            and i not in have and i not in (15, 37, 38, 42, 43, 242)]
+            mid = r.choice(pool)
+            if mid not in have:
+                have.add(mid)
+                head = self.o.r32(self.logistics + 0x214)
+                self.make_item([mid, 2, r.randrange(0, ICONS), len(self.items), len(self.items)], {head: self.items[-1]}, head)
+            self.forms[form] = next(k for k, a in enumerate(self.items) if self.o.read(a, 1)[0] == mid)
+        self.log.clear()
+
+    def mech(self, k, cur, weight, deployed=0, name=1):
+        o, a = self.o, self.mechs[k]
+        o.write(a + 0x24, struct.pack('<f', cur)), o.write(a + 0xa8, struct.pack('<f', weight))
+        o.u32(a + 0x78, deployed), o.u32(a + 0x1c, name)
+        self.probe.probe_l17_cur(k, cur)
+        self.probe.probe_l17_mechfields(k, weight, struct.unpack('<f', o.read(a + 0xb0, 4))[0], deployed, s32(o.r32(a + 0x238)), name)
+
+    def make_item(self, spec, tails, head):
+        bid = super().make_item(spec, tails, head)
+        self.block_of[self.items[-1]] = bid
+        return bid
+
+    # --- the corners ---
+    def corners(self, rnd):
+        nans, self.nan_rng = self.nan_rng, self.xr  # the random rounds stay as they were
+        for kind, corner in ((2, self.vehicle_corners), (3, self.comp_corners)):
+            self.what = f'round {rnd} {self.KINDS[kind]} corners'
+            self.build(self.xr, (4, 3, 3, 1))
+            self.network_game(0, 1)
+            for which in (0, 1):
+                self.use(which)
+                self.chosen(-1)
+                self.show(kind)
+                self.check(f'{self.what}: shown on screen {which}')
+                self.common(kind)
+            corner(rnd)
+            self.end_blocks(kind)
+        self.nan_rng = nans
+        self.seen['corners'] += 1
+
+    def lab_total(self, total):
+        """The lab's mechs and vehicles together, by the mechs' count; None: the mechs' own"""
+        self.probe_counts(len(self.listed(0, 1)) if total is None else total - self.lab_vehicles())
+
+    def lab_vehicles(self):
+        return self.o.r32(self.o.r32(self.logistics + 0x1d0) + 4)
+
+    def probe_counts(self, mechs):
+        self.o.u32(self.o.r32(self.logistics + 0x1cc) + 4, mechs)
+        self.probe.probe_l17_counts(mechs, self.lab_vehicles())
+
+    def vehicle_corners(self, rnd):
+        take = lambda: self.xr.choice(self.listed(2))  # noqa: E731
+        inside = lambda k: (self.rect(k)[0] + 0x20, self.rect(k)[1] + 0x20)  # noqa: E731
+
+        def drop(typ, at, ready=None, required=0):
+            k, offers = take(), self.seen['offers']
+            self.put(5, k, required)
+            self.drop(2, k, typ, at, ready)
+            offers = self.seen['offers'] - offers
+            self.back(2, k)
+            self.put(5, k, 0)
+            return offers
+
+        self.use(0), self.show(2)
+        for typ in (1, 3):
+            drop(typ, (-3, -3), self.no_icon)
+        for pane in (1, 0):
+            for at in self.edges(pane):
+                drop(1, at)
+                self.seen['edges'] += 1
+        for typ in (1, 3):  # a vehicle the mission needs isn't sold
+            for at in (self.inside_list(), inside(0), (-3, -3)):
+                if drop(typ, at, required=1):
+                    self.fail(f'{self.what}: a needed vehicle was offered')
+                self.seen['needed'] += 1
+        for on, solo in ((0, 0), (0, 1), (1, 0), (1, 1)):
+            for typ in (1, 3):
+                self.network_game(on, solo)
+                if drop(typ, self.inside_list()) != 1:
+                    self.fail(f'{self.what}: no sell dialog')
+        self.network_game(0, 1)
+
+        self.use(1), self.show(2)
+        for total in (0xf, 0x10):
+            for typ in (1, 3):
+                for at in self.edges(1) if typ == 1 and total == 0xf else [self.inside_list()]:
+                    self.deploy()
+                    k = take()
+                    self.drop(2, k, typ, at, lambda: self.lab_total(total - (typ == 3)))  # a right release adds the vehicle first
+                    self.deployed()
+                    self.lab_total(None)
+                    self.back(2, k)
+        for at in self.edges(0):
+            drop(1, at)
+            self.seen['edges'] += 1
+        bid = self.block_id(2, take())
+        self.o.call(0x006d85a0, ecx=self.addr[bid])
+        self.probe.probe_ivc_vdraw(bid)
+        self.check(f'{self.what}: block {bid} drawn')
+
+    def comp_corners(self, rnd):
+        x = self.xr
+
+        def drop(k, typ, at, ready=None, count=2):
+            self.put(6, k, count)
+            self.show(3)
+            offers = self.seen['offers']
+            self.drop(3, k, typ, at, ready)
+            return self.seen['offers'] - offers
+
+        self.use(0)
+        take = lambda: self.forms[x.choice(self.FORMS)]  # noqa: E731
+        for typ in (1, 3):
+            drop(take(), typ, (-3, -3), self.no_icon)
+        for n, at in enumerate(self.edges(1) + self.edges(0) + self.LOWS + self.RIGHTS):
+            drop(take(), 1, at, count=1 + n % 2)
+            self.seen['edges'] += 1
+        for on, solo in ((0, 0), (0, 1), (1, 0), (1, 1)):
+            for typ in (1, 3):
+                self.network_game(on, solo)
+                if drop(take(), typ, self.inside_list()) != 1:
+                    self.fail(f'{self.what}: no sell dialog')
+        self.network_game(0, 1)
+
+        self.use(1)
+        mechs = self.listed(0, 1)
+        left, top, _, _ = self.rect(1)
+        middle = lambda row: (left + 0x30, top + 0x70 * row + 0x20)  # noqa: E731
+        room = lambda m, **with_: (self.chosen(m), self.mech(m, 100.0, 0.0, **with_))  # noqa: E731
+        for n, at in enumerate(self.edges(1) + self.edges(0) + self.LOWS):
+            room(mechs[0])
+            drop(self.forms[7], 1, at, count=1 + n % 2)
+            self.seen['edges'] += 1
+        for row in range(len(mechs) + 1):  # each mech's row, with the last one chosen, and the row below
+            room(mechs[-1])
+            drop(self.forms[7], 1, middle(row))
+        room(mechs[-1])
+        drop(self.forms[7], 1, middle(len(mechs) - 1), lambda: self.probe_counts(len(mechs) - 1))
+        self.probe_counts(len(mechs))
+        for row, m in enumerate(mechs):
+            for form in self.FORMS[:3]:
+                k = self.forms[form]
+                tons = self.master(self.o.read(self.items[k], 1)[0])[1]
+                for typ in (1, 3):
+                    for over, count in ((0.0, 1), (0.5, 1), (0.5, 3)):
+                        self.chosen(m), self.mech(m, 100.0, 0.0)
+                        was = self.o.r32(self.o.r32(self.mechs[m] + 0x8c) + 4)
+                        ready = lambda: self.mech(m, 100.0, 100.0 - tons + over, deployed=row % 2)  # noqa: E731, B023
+                        drop(k, typ, middle(row), ready, count)
+                        got = self.o.r32(self.o.r32(self.mechs[m] + 0x8c) + 4) != was
+                        if over == 0.0:
+                            self.fitted[form] += 1
+                        else:
+                            self.seen['heavy'] += 1
+                        if over != 0.0 and got:
+                            self.fail(f'{self.what}: a component too heavy went in')
+        room(mechs[0])
+        drop(self.forms[7], 3, middle(0), lambda: self.chosen(-1))
+        room(mechs[0])
+        drop(self.forms[7], 1, (-3, -3), lambda: self.set_drag(3, 1, 1))
+        self.set_drag(3, 0, 0)
+        for typ, l, r in ((1, 0, 1), (3, 1, 0)):  # a press with the other button's drag on
+            self.set_drag(3, l, r)
+            self.send(3, self.forms[7], typ, *self.spot())
+            self.set_drag(3, 0, 0)
+        self.set_drag(3, 0, 1)
+        self.send(3, self.forms[7], 7, *self.spot())
+        self.set_drag(3, 0, 0)
+        for form in self.FORMS[3:]:  # a mech takes one of these kinds, then no second
+            room(mechs[0])
+            self.put(6, self.forms[form], 2)
+            self.show(3)
+            self.send(3, self.forms[form], 3, *self.spot())
+            if self.o.r32(CDRAG + 4):  # (nothing to drop when it already has one)
+                self.send(3, self.forms[form], 6, *middle(0))
+            room(mechs[0])
+            self.show(3)
+            self.check(f'{self.what}: a second of kind {form}')
+            self.send(3, self.forms[form], 1, *self.spot())
+            if self.o.r32(CDRAG):
+                self.fail(f'{self.what}: a second of kind {form} was taken')
+            self.seen['seconds'] += 1
+        for m in mechs:  # the mechs carry some of each now; the one component by the mechs' names
+            for name in (0xe, 0x10, 5, 1):
+                room(m, name=name)
+                self.show(3)
+                self.check(f'{self.what}: mech {m} named {name}')
+        for typ in (1, 3):
+            self.send(3, self.forms[15], typ, *self.spot())
+            if self.o.r32(CDRAG) or self.o.r32(CDRAG + 4):
+                self.fail(f'{self.what}: a dark component was taken')
+
+
 def main():
     rounds = int(sys.argv[1]) if len(sys.argv) > 1 else 10
     r = random.Random(int(sys.argv[2]) if len(sys.argv) > 2 else 249)
-    t = L17()
+    t = Corners2()
     try:
         for rnd in range(rounds):
             t.run(r, rnd)
+            if rnd < 3:
+                t.corners(rnd)
+        s = t.seen
+        if rounds >= 3 and not (all(t.fitted.values()) and s['heavy'] and s['needed'] and s['edges']):
+            t.fail(f'corners left out: exact fits by form {t.fitted}, {s["heavy"]} too heavy, {s["needed"]} needed, {s["edges"]} on an edge')
     except Fail as e:
         finish(False, f'FAIL: {e}')
     s = t.seen
     finish(True, f'OK: the mech lab\'s vehicle and component inventory blocks, {rounds} rounds ({s["vevents"]} vehicle events, '
                  f'{s["cevents"]} component events, {s["drags"]} drags, {s["drops"]} drops, {s["vsells"]} vehicle and {s["csells"]} '
-                 f'component sell callbacks, {s["redraws"]} redraws, {s["blocks"]} blocks, {s["ports"]} port compares, '
+                 f'component sell callbacks, {s["redraws"]} redraws, '
+                 f'{s["corners"]} rounds of corners with {s["edges"]} drops on an edge, {s["needed"]} of a needed vehicle, '
+                 f'{sum(t.fitted.values())} exact fits and {s["heavy"]} too heavy, {s["seconds"]} seconds refused, {s["blocks"]} blocks, {s["ports"]} port compares, '
                  f'{s["screens"]} screen compares, {s["heaps"]} heap compares), against the original; calls {sorted(t.calls.items(), key=str)}')
 
 

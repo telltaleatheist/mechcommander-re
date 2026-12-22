@@ -8,7 +8,7 @@
   `mcg.cfg`.
 - Fixed a pilot dropped on the mech lab with the right button always going to the first mech in the list. The pilot now
   goes to the selected mech, as in the original.
-- The weapons' tonnage bar in the mech lab is the original's length again.
+- The weapons' tonnage bar in the mech lab is now the original's length.
 - Pointing at a pilot whose rank has no name no longer draws stray characters.
 - `mcg --setup --configure` opens the settings (screen shape, mouse wheel, full screen or window) in a window of their
   own, without starting the game.

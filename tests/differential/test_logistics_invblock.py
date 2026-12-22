@@ -578,6 +578,11 @@ class Blocks(inv.Inv):
 class Corners(Blocks):
     """What the random gestures leave out, in a world of its own after a round"""
     TONNAGES = ((20.0, 0), (39.5, 0), (40.0, 1), (59.5, 1), (60.0, 2), (79.5, 2), (80.0, 3), (100.0, 3))
+    KINDS = ('mech', 'pilot')
+    LISTS = (((0x1c4, 0x1cc), 0x254), ((0x1bc, 0x1c0), 0xc))  # each kind's lists in Logistics, a node's next
+    ABOUT = (0x44, 0x40)  # its description
+    DRAGS = ((DRAG, DRAG + 12), (DRAG + 20, DRAG + 32))  # its left and right drag flags
+    DESTROY = (MECH_DESTROY, PILOT_DESTROY)
     DESCRIPTIONS = ('%fc4A short text', '%fc4Armor and speed and some more words to wrap around the pane')
 
     def __init__(self):
@@ -643,7 +648,7 @@ class Corners(Blocks):
         self.o.u32(SOLO, solo), self.probe.probe_ivb_solo(solo)
 
     def set_drag(self, kind, left, right):
-        self.o.u32(inv_drag(0 if kind == 0 else 5), left), self.o.u32(inv_drag(3 if kind == 0 else 8), right)
+        self.o.u32(self.DRAGS[kind][0], left), self.o.u32(self.DRAGS[kind][1], right)
         self.probe.probe_ivc_drag(kind, left, right)
 
     def set_ticker(self):
@@ -653,11 +658,15 @@ class Corners(Blocks):
     def listed(self, kind, b=0):
         """The mechs or pilots in the player's list (b 1: the lab's), by their place in the test's"""
         o, out = self.o, []
-        node = o.r32(o.r32(self.logistics + ((0x1c4, 0x1cc) if kind == 0 else (0x1bc, 0x1c0))[b]))
+        heads, after = self.LISTS[kind]
+        node = o.r32(o.r32(self.logistics + heads[b]))
         while node:
-            out.append((self.mechs if kind == 0 else self.pilots).index(node))
-            node = o.r32(node + (0x254 if kind == 0 else 0xc))
+            out.append(self.nodes(kind).index(node))
+            node = o.r32(node + after)
         return out
+
+    def nodes(self, kind):
+        return self.mechs if kind == 0 else self.pilots
 
     def rect(self, k):
         x, y, w, h = (*inv.INV_AT, inv.INV_W, inv.INV_H) if k == 0 else (*inv.LIST_AT, inv.PANE_W, inv.PANE_H)
@@ -670,24 +679,24 @@ class Corners(Blocks):
 
     # --- the gestures ---
     def block_id(self, kind, k):
-        return self.block_of[(self.mechs if kind == 0 else self.pilots)[k]]
+        return self.block_of[self.nodes(kind)[k]]
 
     def send(self, kind, k, typ, x, y, key=0):
         self.event(kind, self.block_id(kind, k), typ, x, y, key)
-        self.check(f'{self.what}: {("mech", "pilot")[kind]} {k}, type {typ} at {x}, {y}, key {key}')
+        self.check(f'{self.what}: {self.KINDS[kind]} {k}, type {typ} at {x}, {y}, key {key}')
 
     def spot(self):
         return inv.INV_AT[0] + self.xr.randrange(0, 0xaa), inv.INV_AT[1] + self.xr.randrange(0, inv.INV_H)
 
     def press(self, kind, k, typ):
         self.send(kind, k, typ, *self.spot())
-        if self.o.r32(inv_drag((0 if kind == 0 else 5) + (0 if typ == 1 else 3))) == 0:
+        if self.o.r32(self.DRAGS[kind][typ == 3]) == 0:
             self.fail(f'{self.what}: the press took nothing')
 
     def back(self, kind, k):
         """The player's own again: a sale said no to"""
         self.sell(kind, 0, k, 0)
-        self.check(f'{self.what}: {("mech", "pilot")[kind]} {k} back')
+        self.check(f'{self.what}: {self.KINDS[kind]} {k} back')
 
     def drop(self, kind, k, typ, at, ready=None):
         """A press and its release at a point; ready sets the world between the two"""
@@ -720,7 +729,7 @@ class Corners(Blocks):
     def common(self, kind):
         o, p = self.o, self.probe
         k = self.listed(kind)[0]
-        a = (self.mechs if kind == 0 else self.pilots)[k]
+        a, about = self.nodes(kind)[k], self.ABOUT[kind]
         bid = self.block_id(kind, k)
         block = self.addr[bid]
         for key in (1, 0):
@@ -746,12 +755,12 @@ class Corners(Blocks):
         x, y = inv.INV_AT[0] + 0x20, inv.INV_AT[1]
         for at in (y - 1, y, y + inv.INV_H, y + inv.INV_H + 1):
             self.send(kind, k, 7, x, at)
-        if o.r32(a + (0x44 if kind == 0 else 0x40)) == 0:
+        if o.r32(a + about) == 0:
             text = self.xr.choice(self.DESCRIPTIONS)
-            o.u32(a + (0x44 if kind == 0 else 0x40), self.heap_text(text))
+            o.u32(a + about, self.heap_text(text))
             p.probe_ivc_describe(kind, k, text.encode())
         self.send(kind, k, 7, x, y + 0x20)
-        got, want = p.probe_ivc_digit(kind, k), o.read(o.r32(a + (0x44 if kind == 0 else 0x40)) + 3, 1)[0]
+        got, want = p.probe_ivc_digit(kind, k), o.read(o.r32(a + about) + 3, 1)[0]
         if got != want:  # the test's fonts are all one, so no pixel shows it
             self.fail(f'{self.what}: the description\'s font digit is {got}, the original\'s {want}')
 
@@ -923,7 +932,7 @@ class Corners(Blocks):
     def end_blocks(self, kind):
         """The blocks' destroy, again on what it emptied, then their destructors"""
         o, p = self.o, self.probe
-        blocks = [self.block_of[a] for a in (self.mechs if kind == 0 else self.pilots) if self.block_of[a] not in self.dead]
+        blocks = [self.block_of[a] for a in self.nodes(kind) if self.block_of[a] not in self.dead]
         for m, bid in enumerate(blocks):
             if kind == 0 and m % 2 == 0:
                 for again in range(2):
@@ -931,7 +940,7 @@ class Corners(Blocks):
                     p.probe_ivc_diagram(bid)
                     self.check(f'{self.what}: block {bid}\'s diagram deleted {again + 1} times')
             for again in range(2):
-                o.call(MECH_DESTROY if kind == 0 else PILOT_DESTROY, ecx=self.addr[bid])
+                o.call(self.DESTROY[kind], ecx=self.addr[bid])
                 p.probe_ck_destroy(2, bid, 0)
                 self.check(f'{self.what}: block {bid} destroyed {again + 1} times')
         for m, bid in enumerate(blocks):
