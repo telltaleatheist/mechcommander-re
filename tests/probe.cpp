@@ -6424,6 +6424,9 @@ PROBE void probe_lp_setup(UserHeap* logistics, const char* art) {
   std::snprintf(artPath, sizeof artPath, "%s", art);
 }
 
+// Blocks of the logistics heap the next lSlider frees between its constructor and its init (MC1-441).
+namespace { std::vector<uint32_t> lpBetween; }
+PROBE void probe_lp_between(int32_t n, const uint32_t* blocks) { lpBetween.assign(blocks, blocks + n); }
 // A new lObject (kind 27: its own port, or a gw by gh lPort given) or scroll pane (28: init through the vtable with
 // the background picture named, or with none and no name), as probe_wg_make otherwise. The init's result.
 PROBE int32_t probe_lp_make(int32_t kind, int32_t x, int32_t y, int32_t w, int32_t h, const char* name, int32_t given,
@@ -6460,6 +6463,8 @@ PROBE int32_t probe_lp_make(int32_t kind, int32_t x, int32_t y, int32_t w, int32
       l = t;
     } else {
       auto* t = new lSlider;
+      for (const uint32_t block : lpBetween) probe_heap_free(logisticsHeap, block);
+      lpBetween.clear();
       result = t->init(x, y, w, h, name);
       l = t;
     }
@@ -6602,7 +6607,8 @@ PROBE int32_t probe_pc_pixels(uint8_t* out) {
 // A new lObject, its init not called: the next made object.
 PROBE void probe_pc_object() { wgMade.push_back(new lObject); }
 // Made object k: 0 init(a, b, c, d), 1 its routines set, 2 setIcon(name), 3 setAnimation(name), 4 aObject's
-// setBackground(name), 5 to 8 the application's grab, text, modal and current object, 9 HideMe(a), 10 deleted, 11 destroy.
+// setBackground(name), 5 to 8 the application's grab, text, modal and current object, 9 HideMe(a), 10 deleted, 11 destroy,
+// 12 its class's init(a, b, c, d), 13 no event routine.
 PROBE int32_t probe_pc_call(int32_t k, int32_t op, int32_t a, int32_t b, int32_t c, int32_t d, const char* name) {
   auto* o = static_cast<lObject*>(wgMade[size_t(k)]);
   switch (op) {
@@ -6620,6 +6626,8 @@ PROBE int32_t probe_pc_call(int32_t k, int32_t op, int32_t a, int32_t b, int32_t
     case 8: application->setCurrentObject(o); return 0;
     case 9: o->HideMe(a); return 0;
     case 11: o->destroy(); return 0;
+    case 12: return static_cast<aObject*>(o)->init(a, b, c, d, nullptr);  // the class's own (MC1-441)
+    case 13: o->setEventRoutine(nullptr); return 0;
     default: delete o; return 0;
   }
 }
@@ -7130,6 +7138,10 @@ struct LcDirectPlay : TestDirectPlay {
     for (size_t k = 0; k + 8 <= lcSessions.size(); k += 8) {
       DPSESSIONDESC2 d;
       d.dwSize = sizeof d;
+      if (lcSessions[k + 7] == 99) {  // a link with no data (MC1-441)
+        static_cast<SessionManager*>(context)->sessions.Add(nullptr);
+        continue;
+      }
       std::memcpy(&d.guidInstance, &lcSessions[k], 16);
       d.dwMaxPlayers = lcSessions[k + 4];
       d.dwCurrentPlayers = lcSessions[k + 5];
@@ -7156,7 +7168,7 @@ PROBE void probe_lc_sessions(int32_t on, int32_t n, const uint32_t* words) {
   SessionManager& manager = testSessionClear();
   manager.directPlay = &lcDirectPlay;
   manager.GetSessions();
-  testMultiPlayer().sessionManager = &manager;
+  testMultiPlayer().sessionManager = on == 2 ? nullptr : &manager;  // 2: a network game with no session manager
   events.MPlayer = on ? &testMultiPlayer() : nullptr;
   nextDeletedSession = 0;
 }

@@ -1083,6 +1083,52 @@ TEST(gui_logistics_controls_guards) {
   aObject* const savedScreenWindow = events.screenWindow;
   events.screenWindow = screen;
 
+  // The heap full but for one block: a slider made with no picture draws its bar alone and follows the mouse, and a
+  // button's picture with no port is refused, its slot empty: too big for the heap, and small enough for the block.
+  std::vector<void*> taken;
+  auto fill = [&](size_t hole) {
+    void* const kept = logisticsHeap->malloc(uint32_t(hole));
+    for (uint32_t n = 0x80000; n >= 4;) {
+      if (void* block = logisticsHeap->malloc(n)) taken.push_back(block);
+      else n /= 2;
+    }
+    logisticsHeap->free(kept);
+    return kept;
+  };
+  auto empty = [&] {
+    for (void* block : taken) logisticsHeap->free(block);
+    taken.clear();
+  };
+  fill(0x4cc);
+  auto* bare = new lSlider;
+  empty();
+  EXPECT(bare != nullptr && bare->thumb == nullptr);
+  EXPECT(bare->init(2, 2, 20, 9, nullptr) == 0);
+  screen->addChild(bare);
+  bare->minValue = 0;
+  bare->maxValue = 40;
+  bare->draw();
+  bare->setCurrentValue(10);
+  EXPECT(bare->currentValue == 10);
+  aEvent drag = at(EVENT_LEFT_DOWN, 12, 5);
+  bare->handleEvent(&drag);
+  EXPECT(bare->currentValue == 20);
+  drag = at(EVENT_LEFT_UP, 7, 5);
+  bare->handleEvent(&drag);
+  EXPECT(bare->currentValue == 10);
+  bare->display();
+  delete bare;
+  auto* key4 = new lButton;
+  EXPECT(key4->init(2, 2, 12, 8, nullptr) == 0);
+  std::ofstream(dir + "/tiny.tga", std::ios::binary).write("tiny", 4);
+  void* const hole = fill(4);
+  EXPECT(key4->setUpPicture("up.tga") == 3 && key4->upPicture == nullptr);
+  EXPECT(key4->setUpPicture("tiny.tga") == 3 && key4->upPicture == nullptr);
+  logisticsHeap->free(hole);  // the file's bytes, which lPort::init leaves when it is refused
+  empty();
+  EXPECT(asserts == 0);
+  delete key4;
+
   // The text box: 30 characters, then a buffer of 4 (initBuffer keeps the length): backspace on the equal buffers clears
   // `length` bytes and on different ones writes the byte before `length`, both kept inside the 4. The bytes each side
   // of the block as they were.

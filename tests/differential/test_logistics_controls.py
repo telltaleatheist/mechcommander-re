@@ -14,6 +14,7 @@ each call: its result, every object found (aObject's fields, its ports: sizes, p
 fields), the application (the timers, the object with the mouse), the log (the events, the sounds played, the
 display updates, Cancel), the objects' ports' pixels and the screen's, and every 8 calls the three heaps.
 Each of the first four rounds ends with a text box whose buffer is set to no size, new and in place of one.
+Then the corners in control_corners.py.
 
 What the port stands in for (hooks, docs/fixes.md): the sound (SoundSystem::playDigitalSample 0x73a6f0), UpdateDisplay
 (0x61e2e0), Cancel (0x703650) and GetCaretBlinkTime are stubs on both sides, logged. The game list's sessions
@@ -31,7 +32,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 import test_widgets as tw  # noqa: E402
 import test_logistics_panes as tp  # noqa: E402
-from heaps import s32  # noqa: E402
+import control_corners  # noqa: E402
+from heaps import FREE, s32  # noqa: E402
 from netsession import make_manager  # noqa: E402
 from original import finish  # noqa: E402
 from test_widgets import CLASSES, Fail, u  # noqa: E402
@@ -63,6 +65,7 @@ SIGNATURES = {'probe_lc_setup': ([], None), 'probe_lc_sessions': ([I32, I32, cty
 # test is test_sessionmanager.py), the names probe_lc_sessions gives.
 MPLAYER, GET_SESSIONS, GET_PLAYERS = 0x007a9e2c, 0x00751750, 0x00751850
 SESSION_NAMES = [b'Alpha', b'Bravo game', b'c', b'A session with a long name']
+NO_DATA = 99
 
 
 class Controls(Panes):
@@ -108,12 +111,22 @@ class Controls(Panes):
         self.seen.update(sessions=0, listed=0)
 
     def set_sessions(self, on, sessions):
-        """sessions: (guid words, maximum, players it says, players enumerated, name index)."""
+        """sessions: (guid words, maximum, players it says, players enumerated, name index; NO_DATA: a link with none).
+        on: a network game (2: one with no session manager)."""
         o = self.o
         head = tail = 0
         self.player_lists = {}
         for guid, most, says, count, name in sessions:
-            s = o.alloc(0xd4)
+            s = o.alloc(0xd4) if name != NO_DATA else 0
+            link = o.alloc(0x10)
+            o.write(link, struct.pack('<4I', 0, 0, s, 0))
+            if tail:
+                o.u32(tail + 4, link)
+            else:
+                head = link
+            tail = link
+            if s == 0:
+                continue
             o.write(s, bytes(0xd4))
             o.write(s + 0xc, struct.pack('<4I', *guid))
             o.u32(s + 0x2c, most)
@@ -124,15 +137,9 @@ class Controls(Panes):
             players = o.alloc(0x10)
             o.write(players, struct.pack('<4I', 0, 0, count, 0))
             self.player_lists[s] = players
-            link = o.alloc(0x10)
-            o.write(link, struct.pack('<4I', 0, 0, s, 0))
-            if tail:
-                o.u32(tail + 4, link)
-            else:
-                head = link
-            tail = link
         o.write(self.manager + 0x14, struct.pack('<4I', tail, head, len(sessions), head))
         o.u32(MPLAYER, self.mplayer if on else 0)
+        o.u32(self.mplayer + 4, 0 if on == 2 else self.manager)
         o.u32(DELETED, 0)
         words = [w for guid, most, says, count, name in sessions for w in (*guid, most, says, count, name)]
         self.probe.probe_lc_sessions(on, len(sessions), (ctypes.c_uint32 * max(len(words), 1))(*words))
@@ -211,11 +218,15 @@ class Controls(Panes):
             self.compare_heap(self.lheap, 'logisticsHeap', what)
 
     # --- making ---
-    def make_c(self, kind, x, y, w, h):
+    def make_c(self, kind, x, y, w, h, between=()):
+        """between: a slider's blocks of the logistics heap to free after its constructor, before its init."""
         o = self.o
+        self.probe.probe_lp_between(len(between), (ctypes.c_uint32 * len(between))(*between))
         a = o.call(LOBJ_NEW, stack_args=(SIZE[kind],))
         if kind == SLIDER:
             o.call(SLIDER_NEW_CTOR, ecx=a)
+            for block in between:
+                o.call(FREE, ecx=self.lheap[0], stack_args=(block,))
         else:
             o.call(tw.OBJ_CTOR, ecx=a)
             o.u32(a, VTABLE[kind])
@@ -512,12 +523,13 @@ def main():
     try:
         for rnd in range(rounds):
             calls = run_round(t, r, rnd, calls)
+        corners = control_corners.Corners(t, 441).run()
     except Fail as e:
         finish(False, f'FAIL: {e}')
     s = t.seen
     finish(True, f'OK: the logistics controls, {calls} calls in {rounds} rounds ({s["clicks"]} mouse events, '
                  f'{s["keys"]} keys, {s["prints"]} prints, {s["emptied"]} text boxes emptied, {s["sessions"]} sessions, {s["listed"]} game lists drawn with sessions, {s["deleted"]} objects deleted by a call, '
-                 f'{s["lpixels"]} logistics pixel compares, {s["heaps"]} heap compares), against the original')
+                 f'{s["lpixels"]} logistics pixel compares, {s["heaps"]} heap compares; {corners} calls in the corners), against the original')
 
 
 if __name__ == '__main__':

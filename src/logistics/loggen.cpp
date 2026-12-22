@@ -84,12 +84,21 @@ void freeLPort(lPort*& slot) {
   }
 }
 
+// 0x006e467b, 0x006e7652 (lPort::init(name) with what operator new gave)
+int32_t readPicture(lPort* port, const char* fileName) {
+  if (port) return port->init(fileName);
+  // FIX (A): docs/fixes.md (readPicture).
+  lPort none;
+  const int32_t error = none.init(fileName);
+  return error != 0 ? error : 3;
+}
+
 // MCX.EXE 2.99.7.2601 @ 0x006e4600 (lButton::setUpPicture; the same in 0x006e46f0, 0x006e47b0, 0x006e4870)
 int32_t loadPicture(lPort*& slot, const char* fileName) {
   freeLPort(slot);
   lPort* port = new lPort;
   slot = port;
-  const int32_t error = port ? port->init(fileName) : 3;
+  const int32_t error = readPicture(port, fileName);
   if (error != 0 && port) {
     port->lPort::destroy();
     delete port;
@@ -866,7 +875,7 @@ lSlider::lSlider() {
   thumb = new lPort;
   char path[256];
   std::snprintf(path, sizeof path, "%sprefs_02.tga", artPath);
-  thumb->init(path);
+  readPicture(thumb, path);
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x006e76a0 lSlider::init
@@ -889,6 +898,7 @@ void lSlider::destroy() {
 // MCX.EXE 2.99.7.2601 @ 0x006e7720 lSlider::draw
 void lSlider::draw() {
   VFX_pane_wipe(lportValue->frame(), 0xff);
+  if (thumb == nullptr) return;  // FIX (A): docs/fixes.md (lSlider::draw)
   const int32_t room = width() - thumb->width();
   const int32_t x = crt_ftol(double(room) * (double(currentValue - minValue) / double(maxValue - minValue)));
   thumb->copyTo(lportValue->frame(), x, 0, 0);
@@ -923,7 +933,7 @@ void lSlider::handleEvent(aEvent* event) {
     }
     if (compute) {
       const float offset = float(event->x - x());
-      const int32_t room = width() - thumb->width();
+      const int32_t room = width() - (thumb ? thumb->width() : 0);  // FIX (A): docs/fixes.md (lSlider::draw)
       const int32_t value = crt_ftol(double(offset) / double(room) * double(maxValue - minValue));
       setCurrentValue(value + minValue);
     }
