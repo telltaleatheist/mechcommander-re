@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.1.1
 
 - The mouse wheel now scrolls the list under the pointer: the store, the mech bay, the briefing's text and deployment
   list, the saved games, the chat and the multiplayer lists. The original never read the wheel. It's on by default and
@@ -8,11 +8,13 @@
   `mcg.cfg`.
 - Fixed a pilot dropped on the mech lab with the right button always going to the first mech in the list. The pilot now
   goes to the selected mech, as in the original.
-- The weapons' tonnage bar in the mech lab is now the original's length.
+- The weapons' tonnage bar in the mech lab now fills to its end, as in the original; a full bar stopped just short.
 - Pointing at a pilot whose rank has no name no longer draws stray characters.
-- `mcg --setup --configure` opens the settings (screen shape, mouse wheel, full screen or window) in a window of their
-  own, without starting the game.
-- A copy of the game in your Downloads folder is found and set up when the game starts with none set up yet.
+- `mcg --setup --configure` opens the settings (screen shape, mouse wheel, and full screen or window once the game is set
+  up) in a window of their own, without starting the game.
+- On the Mac, a copy of the game in your Downloads folder is found and set up when the game starts with none set up yet,
+  as on Windows and Linux. It knows the disc's image (`.nrg`), or the zip holding it, by its name or size; macOS may ask
+  you to let it look there.
 
 ## 1.1.0
 

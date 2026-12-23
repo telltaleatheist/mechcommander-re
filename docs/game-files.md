@@ -93,7 +93,9 @@ recipe"), in `src/frontend/sdl/setup.cpp`. Nothing of it is the original's.
   folder (`MicroProse\MCX` under Program Files), a few common folders, and Wine and Proton prefixes. With no installed copy it also looks at the disc drives and, in the
   home folder's Downloads, Desktop and Documents (the top level and one folder down), at a file named
   `Mech-Commander-Gold_Win_EN_ISO-Version.zip` (620,806,761 bytes) or `Mechcom_gold.nrg` (664,758,428 bytes), or of
-  either size: named from the directory entry alone, so no other file there is opened. The Mac's search leaves those folders and the disc volumes alone (macOS asks the player for each one), and its Choose picker opens in Downloads instead.
+  either size: named from the directory entry alone, so no other file there is opened. On the
+  Mac it looks in Downloads alone (macOS asks the player for each such folder) and leaves the disc volumes alone; its
+  Choose picker opens in Downloads.
 - **Disc or installed copy:** a disc's folder has `MCX.EXE` and `SYSTEM.CFG` at its top as an install does, so the kit
   takes either as an install. The disc alone has `REZ.BIN`, `AUTORUN.INF` and `HIDDEN.TXT`: a folder with any of them is
   installed from; one without them is an installed copy, played where it is and never written to.
