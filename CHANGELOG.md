@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Setting the game up again no longer deletes files you added to its folder or changed there. An added file stays where
+  it was; a game file you changed goes to a folder named `kept files` there, and the setup says so.
+- On the Mac, an update no longer deletes files you put inside the game's app: they go to a `kept files` folder too.
+- In the setup and its menu, A accepts and B goes back as printed on your controller, on Nintendo's as on the others.
+- A letter the setup's own font lacks, in a folder's name for example, is drawn from one of your system's fonts.
+
 ## 1.1.1
 
 - The mouse wheel now scrolls the list under the pointer: the store, the mech bay, the briefing's text and deployment

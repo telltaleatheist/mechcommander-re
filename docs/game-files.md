@@ -114,12 +114,14 @@ recipe"), in `src/frontend/sdl/setup.cpp`. Nothing of it is the original's.
   holding `MCGold.iso`; its `MCX.EXE`, SHA-256 `aa0695039dad...bafe`, has the no-CD patch's 6 bytes at 0x158f45 and counts
   as 2.99.7.2601), and our compact original (a `.tar.xz` that begins with `mcg-compact.txt`).
 - **Where:** the install goes into `install/` in the player's folder (the one saves and settings use, or `--write-dir`),
-  put together beside it and swapped in whole; a folder that isn't the setup's own is never written over. The folder
-  in use is kept in `setup.txt` there. A start without `--game` plays that folder, else the current folder or the
-  program's own when either holds a whole copy, else opens the setup (a run no player is at ends with a message).
-  `--setup` opens it again; `--setup --search`, `--look` and `--install` answer a launcher without a window, and
-  `--status` says so (`"setup": 1`) along with the player's folder, which it names without making it (the path
-  SDL's `SDL_GetPrefPath` gives, worked out from the environment: `SDL_GetPrefPath` creates the folder).
+  put together beside it and swapped in whole; a folder that isn't the setup's own is never written over. Set up again
+  over an earlier install, only what that install's `rebuild-files.sha256` lists is replaced: a file the player added
+  goes back to its place, a game file they changed to `kept files/` in the install (BT-200, the kit's DESIGN.md, The
+  player's files). The folder in use is kept in `setup.txt` there. A start without `--game` plays that folder, else the
+  current folder or the program's own when either holds a whole copy, else opens the setup (a run no player is at ends
+  with a message). `--setup` opens it again; `--setup --search`, `--look` and `--install` answer a launcher without a
+  window, and `--status` says so (`"setup": 1`) along with the player's folder, which it names without making it (the
+  path SDL's `SDL_GetPrefPath` gives, worked out from the environment: `SDL_GetPrefPath` creates the folder).
 - **Whole:** a copy is ready when it has `MCX.EXE`, the five fast files, `system.cfg`, `data/art/art.pak`,
   `data/sprites/sprites.pak` and `data/tiles/gtiles90.pak`; with some of them it is incomplete (`--status` lists what
   is missing), with none it is missing.

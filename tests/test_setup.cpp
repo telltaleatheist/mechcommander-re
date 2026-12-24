@@ -22,6 +22,7 @@
 #include "rekit/disc_images.h"
 #include "rekit/hash.h"
 #include "rekit/files.h"
+#include "rekit/sdl/setup_serve.h"
 #include "rekit/search.h"
 #include "rekit/sources.h"
 #include "upgrades/configure/configure.h"
@@ -148,9 +149,12 @@ TEST(setup_installs_from_a_disc_folder) {
   for (size_t i = 1; i < at.size(); ++i) EXPECT(at[i] >= at[i - 1]);
   EXPECT(installed(d / "out"));
   EXPECT(read(d / "disc/SYSTEM.CFG") == "SYSTEM.CFG");  // the disc as it was
-  // Again over it: the old install (its marker) replaced, the new one whole.
+  // Again over it: the old install (its marker) replaced, the new one whole. S::install alone writes no list of the
+  // game's files (the kit's setup does), so what the new copy lacks goes to "kept files" (BT-200).
   put(d / "out/stale.txt", "x");
-  EXPECT(S::install(f, (d / "out").string()).ok && installed(d / "out"));
+  EXPECT(S::install(f, (d / "out").string()).ok && read(d / "out/kept files/stale.txt") == "x");
+  fs::remove_all(d / "out/kept files");
+  EXPECT(installed(d / "out"));
   // A folder of the player's own is never written over.
   put(d / "theirs/letter.txt", "mine");
   const S::Installed no = S::install(f, (d / "theirs").string());
@@ -159,6 +163,32 @@ TEST(setup_installs_from_a_disc_folder) {
   fs::remove(d / "disc/ART.FST");
   const S::Installed half = S::install(rekit::find_source((d / "disc").string(), S::rules()), (d / "half").string());
   EXPECT(!half.ok && half.error.find("art.fst") != std::string::npos && !fs::exists(d / "half") && !fs::exists(d / "half.new"));
+}
+
+// BT-200: the setup as --setup --install runs it, twice more over a copy the player added a file to and changed a game
+// file in. Both are kept: the added one where it was, the changed one in "kept files", the disc's in its place.
+TEST(setup_again_keeps_the_players_own_files) {
+  const fs::path d = scratch("setup_again");
+  writeDisc(d / "disc");
+  rekit::sdl::SetupOptions o;
+  o.hidden = true, o.user_folder = (d / "user").string(), o.default_out = S::defaultInstall(o.user_folder);
+  const fs::path out = o.default_out, added = out / "data/missions/mine.fit", song = out / "data/sound/MUSIC01.WAV",
+                 kept = out / "kept files/data/sound/MUSIC01.WAV";
+  const auto setup = [&] {
+    const rekit::sdl::SetupResult r = rekit::sdl::serve_setup(S::kitGame(), o, {"--install", (d / "disc").string()});
+    return r.exit == rekit::kSetupReady && fs::path(r.install_dir) == out;
+  };
+  EXPECT(setup() && installed(out));
+  put(added, "my mission"), put(song, "my song");
+  for (int again = 0; again < 2; ++again) {
+    EXPECT(setup() && S::check(out.string()).state == rekit::Status::kReady);
+    EXPECT(read(added) == "my mission" && read(kept) == "my song" && read(song) == "DATA/SOUND/MUSIC01.WAV");
+    std::set<std::string> want = wantInstall();
+    want.insert({"data/missions/mine.fit", "kept files/data/sound/music01.wav", "rekit-player-files.txt"});
+    EXPECT(filesIn(out) == want);  // each once, and nothing else
+    const std::string list = read(out / "rebuild-files.sha256");
+    EXPECT(list.find("MUSIC01.WAV") != std::string::npos && list.find("mine.fit") == std::string::npos && list.find("kept files") == std::string::npos);
+  }
 }
 
 #if REKIT_HAVE_LIBARCHIVE
