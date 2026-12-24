@@ -61,6 +61,8 @@ is its own script. Nothing here publishes: a tag, a release and the launcher's c
   until BT-219 deletes `data` whole.
 - With a player's file left in the folder its mark stays too, so the next Setup takes the folder again.
 - The game files in `install` are removed only when the player says so.
+  An `install` that is a link to another place stays: `[Code]` removes only an
+  empty folder, and Inno (`uninsneveruninstall`) none.
 
 Names follow the launcher's `MCG-Rebuild-{tag}-<platform>` (docs/launcher.md), with the tag as `v1.0.0`; they
 change in one place (`file_stem`, `setup_stem`) when the catalog story's choice is made.
