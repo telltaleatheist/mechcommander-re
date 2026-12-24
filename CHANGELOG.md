@@ -1,10 +1,23 @@
 # Changelog
 
-## Unreleased
+## 1.1.2
 
+- On Linux and the Steam Deck, missions start and end again; the game stopped with "buffer overflow detected".
+- Timed events in missions happen again. A mission's script always read its clock as zero, so the attacks,
+  reinforcements and alarms set for a certain time never came in 26 of the 44 campaign missions. Some missions are
+  harder now, because their attacks come.
+- Time limits count again in the eight missions that have them: operation 2 mission 4, operation 5 missions 2, 5, 6 and
+  7, and the expansion's operation 2 missions 1 and 3 and operation 3 mission 3.
+- Pauses set by a mission's script, such as the last moments before it ends, last as long as they should.
+- Unit pictures and damage diagrams show in purchasing, the Ready Area and the DATA page during a mission.
+- The markers for a unit's waiting orders show on the map.
+- In widescreen, VEHICLE PAYLOAD shows once in the briefing, and the dark gap beside the names in purchasing is gone.
+- Thanks to cider7126 for three of these fixes: the missions' clock, the unit pictures and VEHICLE PAYLOAD.
 - Setting the game up again no longer deletes files you added to its folder or changed there. An added file stays where
   it was; a game file you changed goes to a folder named `kept files` there, and the setup says so.
 - On the Mac, an update no longer deletes files you put inside the game's app: they go to a `kept files` folder too.
+- On Windows, uninstalling keeps files you added to the game's folder, and an update that is stopped part way leaves the
+  earlier version working.
 - In the setup and its menu, A accepts and B goes back as printed on your controller, on Nintendo's as on the others.
 - A letter the setup's own font lacks, in a folder's name for example, is drawn from one of your system's fonts.
 
