@@ -636,7 +636,7 @@ int32_t Scenario::initScript(ScenarioInitState& state) {
   Assert(result == 0, uint32_t(result), " could not find ScenarioScript in Script Block ");
   std::snprintf(missionAppName, sizeof missionAppName, "%s -- %s", appName, scenarioScript);
   if (::display.setTitle != nullptr) ::display.setTitle(missionAppName);  // FIX (A): SetWindowTextA, docs/fixes.md (Display).
-  std::strcpy(WindowTitle, missionAppName);
+  std::snprintf(WindowTitle, sizeof WindowTitle, "%s", missionAppName);  // FIX (A): docs/fixes.md (WindowTitle).
   UpdateDisplay(0, 1, 30, 1, 75);
 
   state.scriptName.init(missionPath, scenarioScript, ".abl");

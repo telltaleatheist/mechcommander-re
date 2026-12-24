@@ -12,7 +12,7 @@ void Fatal(uint32_t errorCode, const char* message, const char* message2) {
   if (!message2) {
     if (!message) std::snprintf(line, sizeof line, "Fatal Error: %08X ", errorCode);
   } else if (message && std::strlen(message) + std::strlen(message2) < 0xf9) {
-    std::strcat(line, message2);
+    std::strncat(line, message2, sizeof line - 1 - std::strlen(line));  // FIX (A): docs/fixes.md (Fatal).
   }
   if (AssertTest(0x45, line) != 0) assertHooks.debugBreak();
 }
@@ -23,6 +23,7 @@ void Assert(int condition, uint32_t errorCode, const char* message, const char* 
   if (condition) return;
   char line[256] = {};
   if (message && std::strlen(message) < 0xf9) std::snprintf(line, sizeof line, "%08X - %s", errorCode, message);
-  if (message && message2 && std::strlen(message) + std::strlen(message2) < 0xf9) std::strcat(line, message2);
+  if (message && message2 && std::strlen(message) + std::strlen(message2) < 0xf9)
+    std::strncat(line, message2, sizeof line - 1 - std::strlen(line));  // FIX (A): docs/fixes.md (Assert).
   if (AssertTest(0x44, line) != 0) assertHooks.debugBreak();
 }

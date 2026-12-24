@@ -125,7 +125,7 @@ void Logistics::initBegin(InitPrep& p) {
   logFields.noTonnageLimit = 0;
   std::snprintf(missionAppName, sizeof missionAppName, "%s -- %s", appName, "Logistics");
   if (::display.setTitle != nullptr) ::display.setTitle(missionAppName);  // FIX (A): SetWindowTextA, docs/fixes.md (Display).
-  std::strcpy(WindowTitle, missionAppName);
+  std::snprintf(WindowTitle, sizeof WindowTitle, "%s", missionAppName);  // FIX (A): docs/fixes.md (WindowTitle).
   UserHeap* heap = logInitHooks.makeHeap != nullptr ? logInitHooks.makeHeap() : new UserHeap;
   logisticsHeap = heap;
   if (logInitHooks.makeHeap == nullptr) {
@@ -360,7 +360,7 @@ void Logistics::initFileScreens(InitPrep& p) {
 
 // MCX.EXE 2.99.7.2601 @ 0x006eed69 (Logistics::init, section J: the temp folder and the two name lists)
 void Logistics::initFiles(InitPrep& p) {
-  std::sprintf(saveTempPath, "%stemp\\", savePath);
+  std::snprintf(saveTempPath, sizeof saveTempPath, "%stemp\\", savePath);  // FIX (A): docs/fixes.md (Logistics::init).
   std::sprintf(p.buf, "%slogart\\comp.rsp", artPath);
   File* file = new File;
   int32_t r = file->open(p.buf, READ, 0x32);

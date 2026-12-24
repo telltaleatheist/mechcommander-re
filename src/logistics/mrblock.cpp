@@ -2159,7 +2159,7 @@ void MechRepairBlock::handleEvent(aEvent* event) {
                     if (stocked == nullptr || stocked->count == 0) {
                       // FIX (A): docs/fixes.md (MechRepairBlock)
                       std::snprintf(name, sizeof name, unaffordable ? ",%s" : "%s", stocked != nullptr ? stocked->name : part->name);
-                      std::strcat(text, name);
+                      std::strncat(text, name, sizeof text - 1 - std::strlen(text));
                       unaffordable = true;
                     } else {
                       stocked->count = stocked->count - 1;

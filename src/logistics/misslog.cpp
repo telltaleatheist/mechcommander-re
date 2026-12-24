@@ -189,7 +189,7 @@ int32_t MissionLogisticsBridge::missionResultsStartingFitWriter(const char* para
   fit.writeIdULong("NumWarriors", count);
   const uint32_t warriorCount = count;
   uint32_t packet = 0;
-  char block[12], tpak[80];
+  char block[24], tpak[80];  // FIX (A): docs/fixes.md (the block names).
   for (int32_t i = 1; i <= scenario->numWarriors; ++i) {
     MechWarrior* w = scenario->warriors[i];
     if (!pilotWrites(w)) continue;
@@ -739,7 +739,7 @@ int32_t MissionLogisticsBridge::logisticsStartingFitWriter(const char* name, int
   fit.writeIdString("PurchaseFile", logFields.purchaseFile);
   fit.writeBlock("ResourcePoints");
   fit.writeIdULong("numPoints", uint32_t(ResourcePoints));
-  char block[12], tpak[80];
+  char block[24], tpak[80];  // FIX (A): docs/fixes.md (the block names).
   LogWarriorList* warriorsA = logFields.warriorsA;
   LogWarriorList* warriorsB = logFields.warriorsB;
   LogMechList* mechsA = logFields.mechsA;
@@ -1058,7 +1058,7 @@ int32_t MissionLogisticsBridge::logisticsSaveGame(const char* name) {
   fit.writeIdFloat("LastLogisticsTime", totalLogisticsTime);
   fit.writeBlock("ResourcePoints");
   fit.writeIdULong("numPoints", uint32_t(ResourcePoints));
-  char block[12], tpak[80];
+  char block[24], tpak[80];  // FIX (A): docs/fixes.md (the block names).
   LogWarriorList* warriorsA = logFields.warriorsA;
   LogWarriorList* warriorsB = logFields.warriorsB;
   LogMechList* mechsA = logFields.mechsA;

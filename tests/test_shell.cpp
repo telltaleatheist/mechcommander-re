@@ -7,6 +7,7 @@
 #include <string>
 #include <vector>
 
+#include "Lib/aError.h"
 #include "Lib/writefolder.h"
 #include "check.h"
 #include "gui/asystem.h"
@@ -157,6 +158,44 @@ TEST(shell_error_report_in_write_folder) {
   EXPECT(fs::exists(dir + "/default.err"));
   EXPECT(!fs::exists(run + "/default.1st"));
   EXPECT(!fs::exists(run + "/default.err"));
+}
+
+// MC1-453: Assert and Fatal with two messages of 248 letters together, the most they join: the original's line of 256
+// bytes is 4 short of it (11 more for the code), so the port cuts it. FIX (A).
+TEST(shell_assert_and_fatal_lines_are_cut) {
+  const std::string dir = std::string(MCG_TEST_TMP) + "/shell_lines";
+  std::filesystem::create_directories(dir);
+  setWriteFolder(dir);
+  const AssertHooks saved = assertHooks;
+  static size_t length;
+  assertHooks.stopMovies = [] {};
+  assertHooks.symbolFromAddress = [](uint32_t) { return ""; };
+  assertHooks.locationFromAddress = [](uint32_t) { return ""; };
+  assertHooks.captureAddress = []() -> uint32_t { return 0; };
+  assertHooks.initStackWalk = [] {};
+  assertHooks.walkStack = [] { return uint32_t(0); };
+  assertHooks.processorDetails = [](FixedLengthString&) {};
+  assertHooks.machineDetails = [](FixedLengthString&) {};
+  assertHooks.gameDetails = [](FixedLengthString&) {};
+  assertHooks.hideCursor = [] {};
+  assertHooks.debugBreak = [] {};
+  assertHooks.showDialog = [](const char*, uint32_t) {
+    length = std::strlen(assertState.exceptionText);
+    assertState.errorReturn = ERROR_RETURN_IGNORE;
+  };
+  const std::string first(100, 'a'), second(148, 'b');
+  length = 0;
+  Assert(0, 1, first.c_str(), second.c_str());
+  EXPECT(length == 255);
+  length = 0;
+  Fatal(1, first.c_str(), second.c_str());
+  EXPECT(length == 255);
+  Assert(0, 1, first.c_str(), second.substr(4).c_str());
+  EXPECT(length == 255);
+  Assert(0, 1, first.c_str(), second.substr(5).c_str());
+  EXPECT(length == 254);
+  assertHooks = saved;
+  setWriteFolder("");
 }
 
 // MC1-279: the command line's -network start (StartMultiplayerGame 0x006106a0) with no such file, or a file with no

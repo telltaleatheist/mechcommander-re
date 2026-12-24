@@ -428,7 +428,7 @@ void Logistics::prepareScenarioParts(ScenarioPrep& p) {
   char* buf = p.buf;
   char& c4c = p.c4c;
   int32_t playerPart = 0;
-  char name[16];
+  char name[24];  // FIX (A): docs/fixes.md (the block names).
   r = in->seekBlock("Warriors");
   Assert(r == 0, 0, " Could not find Warriors Block ", nullptr);
   p.numWarriors = 0;
