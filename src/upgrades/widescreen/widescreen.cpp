@@ -123,11 +123,12 @@ const std::vector<PanelFile>& panelFiles() {
       {"lsbbkm00.tga", 427, 111, {{0, 111, 239, 194, 209}}},
       {"lsbbkv00.tga", 427, 111, {{0, 111, 239, 230, 245}}},
       // the cards of the purchasing and mech bay screens (MC1-347): the head rows cut at 151, the stone below at 130 (148
-      // for the pilot, whose RANK label sits past 140), so the right-hand column and the component list move right
+      // for the pilot, whose RANK label sits past 140), so the right-hand column and the component list move right;
+      // the name's rows of the last three past its see-through slot (5 to 204), which the name's picture covers
       {"lspbim00.tga", 413, 112, {{0, 27, 151, 112, 147}, {27, 112, 130, 90, 130}}},
-      {"lspbip00.tga", 413, 112, {{0, 27, 151, 112, 147}, {27, 112, 148, 141, 148}}},
-      {"lspbic00.tga", 413, 112, {{0, 27, 151, 112, 147}, {27, 112, 130, 90, 130}}},
-      {"lspbiv00.tga", 413, 112, {{0, 27, 151, 112, 147}, {27, 112, 130, 90, 130}}},
+      {"lspbip00.tga", 413, 112, {{0, 4, 151, 112, 147}, {4, 16, 205, 205, 232}, {16, 27, 151, 112, 147}, {27, 112, 148, 141, 148}}},
+      {"lspbic00.tga", 413, 112, {{0, 4, 151, 112, 147}, {4, 16, 205, 205, 232}, {16, 27, 151, 112, 147}, {27, 112, 130, 90, 130}}},
+      {"lspbiv00.tga", 413, 112, {{0, 4, 151, 112, 147}, {4, 16, 205, 205, 232}, {16, 27, 151, 112, 147}, {27, 112, 130, 90, 130}}},
       {"lsrupm00.tga", 413, 112, {{0, 112, 292, 291, 292, 390, 389, 390}}},
       {"lsrupv00.tga", 413, 112, {{0, 112, 245, 236, 262}}},
       {"lsrbk01.tga", 412, 462, {{0, 462, 5, 0, 5, 405, 401, 405}}},

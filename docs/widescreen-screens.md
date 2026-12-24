@@ -63,7 +63,8 @@ E wider (the slide runs the port's whole width, not 427 columns). The hit rectan
 The purchasing and mech bay cards (MC1-347): `MechPurchaseBlock`, `PilotPurchaseBlock`, `CompPurchaseBlock`,
 `VehiclePurchaseBlock`, `MechRepairBlock` and `VehicleRepairBlock` are E wider (410 + E), their art (`lspbim00`, `lspbip00`,
 `lspbic00`, `lspbiv00`, `lsrupm00`, `lsrupv00`, 413x112) widened by bands: the head rows cut at 151 and the stone below at 130
-(148 for the pilot card). In the purchase cards everything right of the cut moves E right: the armor, structure and jump
+(148 for the pilot card). The rows of the name (4 to 15) in the pilot, component and vehicle cards of purchasing are cut at
+205, past the see-through slot (5 to 204) that the name's picture covers. In the purchase cards everything right of the cut moves E right: the armor, structure and jump
 column, the component list (x 0x14a), the damage figure, the BR bar, the variant buttons and their hit rectangles; the
 descriptions' ports are E wider, so the text wraps wider. The mech bay card follows the approved mock-up: the mech's
 picture area keeps its width, REFIT ALL, REPAIR ALL and the ARMOR, INTERNAL and ENGINES bars start where they did and are E/2
