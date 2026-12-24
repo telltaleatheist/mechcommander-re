@@ -35,6 +35,7 @@
 #include "upgrades/screen/screen.h"
 #include "Lib/Heap.h"
 #include "sprite/sprtmgr.h"
+#include "GameOS/soundrenderer.h"
 #include "Sound/soundsys.h"
 #include "upgrades/wheel/wheel.h"
 #include "upgrades/widescreen/widescreen.h"
@@ -472,6 +473,11 @@ int32_t userInitLimited() {
       if (crt_strcmpi(m->scenarios[k], startMission.c_str()) == 0) index = int32_t(k);
     if (index < 0) {
       SDL_Log("mcg: no mission %s in %s", startMission.c_str(), missionName);
+      // FIX (A): docs/fixes.md (AppOptions::mission): the timer, sound and window down, as killTheGame 0x00758d50
+      MouseTimerKill();
+      SoundRendererUninstall();
+      application->shutdownDirectDraw();
+      ::display.close();
       return -1;
     }
     m->scenarioId = index;

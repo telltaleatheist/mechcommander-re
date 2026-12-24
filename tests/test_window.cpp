@@ -3340,13 +3340,14 @@ TEST(mcg_widescreen_campaign) {
 
 TEST(mcg_refuses_a_mission_it_hasnt_got) {
   const fs::path write = fs::path(MCG_TEST_TMP) / "mcg_no_mission";
-  fs::remove_all(write);
-  int status = 0;
-  const std::string out = runProgram("--game '" + install() + "' --write-dir '" + write.string() +
-                                         "' --mission nosuch --frames 5",
-                                     status);
-  EXPECT(status != 0);
-  EXPECT(out.find("no mission nosuch") != std::string::npos);
+  for (const std::string name : {"mis0801", "mcx0801", "nosuch"}) {
+    fs::remove_all(write);
+    int status = 0;
+    const std::string out =
+        runProgram("--game '" + install() + "' --write-dir '" + write.string() + "' --mission " + name, status);
+    EXPECT(WIFEXITED(status) && WEXITSTATUS(status) == 0xfc);  // RealWinMain's -4, not a signal's (MC1-456)
+    EXPECT(out.find("no mission " + name) != std::string::npos);
+  }
 }
 #endif
 
