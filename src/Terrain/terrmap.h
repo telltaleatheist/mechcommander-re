@@ -101,9 +101,8 @@ class ArtilleryButton : public aToolButton {
   // MCX.EXE 2.99.7.2601 @ 0x0073fbf0 ?leave@ArtilleryButton@@UAEXXZ (ArtilleryButton::leave)
   void leave() override;
 
-  // +0x4cc, 0x34 bytes (unused4cc and unused4d8)
-  char* text() { return reinterpret_cast<char*>(unused4cc); }
-  uint8_t unused4d8[0x28] = {};  // +0x4d8
+  char* text() { return textBuffer; }
+  char textBuffer[0x34] = {};  // +0x4cc. FIX (A): docs/fixes.md (ArtilleryButton).
   int32_t armed = 0;     // +0x500
   int32_t grabbed = 0;   // +0x504
 };

@@ -7,7 +7,8 @@ LABEL is a release's tag (mcg-v1.0.0, which must be VERSION's, and the tree at t
 build, which holds no version stamp). The package holds the program, its libraries, setup-kit-settings.json, the
 licenses and the files record (rebuild-files.sha256); never the game. The smoke test starts the extracted archive:
 --help prints its usage, --status answers the launcher's ask, and with a game folder (--game, or MCG_GAME) the game
-starts headless from an empty write folder and runs its first steps. docs/packaging.md.
+starts headless from an empty write folder and runs its first steps, and a mission of each campaign starts, plays and
+ends in its results. docs/packaging.md.
 """
 import argparse
 import hashlib
@@ -41,6 +42,7 @@ FILES_RECORD = "rebuild-files.sha256"
 FILES_MANIFEST = "extern/re-kit/tools/files_manifest.py"
 MSVC_RUNTIME = ("msvcp140.dll", "vcruntime140.dll", "vcruntime140_1.dll")
 FIRST_RUN_FRAMES = 90
+SMOKE_MISSIONS = ("mis0101", "mcx0101")  # the first of each campaign
 
 
 def run(*args, **kwargs):
@@ -383,6 +385,25 @@ def check_first_run(executable, game):
     print(f"First run from the package: {FIRST_RUN_FRAMES} steps from an empty write folder, exit 0")
 
 
+def check_missions(executable, game):
+    """A mission of each campaign starts, plays 200 steps, is won and shows its results (MC1-453: 1.1.1's Linux
+    package ended at every mission's start, and would have at its end, and no check here started one)."""
+    for mission in SMOKE_MISSIONS:
+        with tempfile.TemporaryDirectory(prefix="mcg-mission-") as scratch:
+            scratch = Path(scratch)
+            write, script = scratch / "write", scratch / "mission.txt"
+            write.mkdir()
+            script.write_text("0 skipmovies\n0 wait mission 7\n200 win 4\n201 wait mission 6\n260 quit\n")
+            result = subprocess.run([str(executable), "--game", str(Path(game).resolve()), "--write-dir", str(write),
+                                     "--mission", mission, "--script", str(script)], cwd=executable.parent,
+                                    env=headless_env(scratch), capture_output=True, text=True, timeout=600)
+            states = re.findall(r": mission (\d+), screen", result.stderr)
+            if result.returncode != 0 or "7" not in states or states[-1] != "6" or "timed out" in result.stderr:
+                raise RuntimeError(f"Mission {mission} from the package: exit {result.returncode}, states {states}\n"
+                                   f"{result.stderr[-600:]}")
+    print(f"Missions {', '.join(SMOKE_MISSIONS)}: started, played and ended in their results, exit 0")
+
+
 def check_setup_from_zip(executable, game):
     """The first-start setup (MC1-303) from a zip of the game's files the smoke makes in a scratch folder (never kept),
     then a plain start (no --game) from another folder to the main menu, the movies skipped."""
@@ -415,6 +436,7 @@ def smoke(executable, label, game=None):
     check_status(executable, label, game)
     if game:
         check_first_run(executable, game)
+        check_missions(executable, game)
         check_setup_from_zip(executable, game)
     else:
         print("No game folder given (--game or MCG_GAME): the first run was not checked")

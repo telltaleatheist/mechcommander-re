@@ -5,6 +5,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 
 #include "Camera/camera.h"
 #include "Camera/camlist.h"
@@ -307,12 +308,15 @@ void Scenario::setupBonus() {
   char format[0x100];
   format[0] = 0;
   cLoadString(thisInstance, 0x376, format, 0xfe);
-  // FIX (A): the text is cut to the room left in the objectives' array (the original's sprintf runs on past it).
+  // FIX (A): the text is cut to the room left in the objectives' array (the original's sprintf runs on past it), and
+  // copied to the objective, not to its name (0x50 bytes, and all that glibc's snprintf allows). docs/fixes.md.
   const size_t room = size_t(SCENARIO_MAX_OBJECTIVES - slot) * sizeof(ScenarioObjective);
+  char text[SCENARIO_MAX_OBJECTIVES * sizeof(ScenarioObjective)];
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wformat-nonliteral"
-  std::snprintf(bonus.name, room, format, int32_t(uint32_t(maxDeployTonnage) - uint32_t(curDeployTonnage)));
+  std::snprintf(text, room, format, int32_t(uint32_t(maxDeployTonnage) - uint32_t(curDeployTonnage)));
 #pragma GCC diagnostic pop
+  std::memcpy(&bonus, text, std::strlen(text) + 1);
 }
 
 // MCX.EXE 2.99.7.2601 @ 0x00738100 ?handleMultiplayMessage@Scenario@@QAEXJJ@Z (Scenario::handleMultiplayMessage)

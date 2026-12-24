@@ -26,6 +26,7 @@ is its own script. Nothing here publishes: a tag, a release and the launcher's c
 8. The smoke, on the archive extracted to `smoke/`: the notices, the files record, the UTF-8 manifest (Windows),
    `ldd` (Linux), `--help`, `--status` (the launcher's ask: JSON only, nothing written, version as stamped), and with
    `--game` (or `MCG_GAME`) a first run from an empty write folder, headless (SDL dummy video and audio), 90 steps,
+   then the first mission of each campaign (`mis0101`, `mcx0101`: started, 200 steps, won, its results; MC1-453),
    then the first-start setup from a zip of that folder made in a scratch folder (`--setup --install`) and a plain
    start from another folder to the main menu (the script's `skipmovies`).
 9. `--installer` on Linux: an AppImage (`--appimage-tools DIR`, filled by `tools/deps/get_appimage_tools.sh DIR`, each tool by its pinned sha256), `MCG-Rebuild-v<X.Y.Z>-x86_64.AppImage`, checked unpacked as the launcher takes it (files record, stamp, notices, smoke). On Windows: `MCG-Rebuild-v<X.Y.Z>-setup.exe` with Inno Setup (`tools/package/installer.iss`, from
@@ -63,6 +64,22 @@ is its own script. Nothing here publishes: a tag, a release and the launcher's c
 
 Names follow the launcher's `MCG-Rebuild-{tag}-<platform>` (docs/launcher.md), with the tag as `v1.0.0`; they
 change in one place (`file_stem`, `setup_stem`) when the catalog story's choice is made.
+
+## Checked C calls (Linux)
+
+The Linux packages are built by Ubuntu's gcc, which turns on glibc's checked calls (`_FORTIFY_SOURCE=3`) in any
+optimized build: `strncpy`, `snprintf`, `memcpy` and the like end the program ("buffer overflow detected") when the
+size they are given is larger than the array written to, even if the text is short and nothing overflows. The Mac and
+Windows builds, and debug builds, have no such check. For the text calls the array is the struct's own member, so an
+original length that runs on over the next members can't be passed as it is, though it stays inside our memory: the
+port gives those bytes one member (`ArtilleryButton::textBuffer`) or writes the text to a buffer and copies it to the
+whole object (`Scenario::setupBonus`). The check stays on: it also catches real overruns.
+
+The Linux packages of 1.1.0 and 1.1.1 ended this way at every mission's start, and would have at its end (MC1-453): the
+package smoke ran the menus only. It now starts and wins a mission of each campaign.
+
+To list the calls the compiler couldn't settle by itself, build with `-g`, find the calls to `__*_chk@plt` in
+`objdump -d` and give their addresses to `addr2line -i`. gcc's `-Wstringop-overflow` names the ones that always fail.
 
 ## libarchive
 
