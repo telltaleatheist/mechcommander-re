@@ -371,6 +371,28 @@ std::string installCompact(const rekit::Found& found, const compact::Manifest& m
   return "";
 }
 
+// docs/game-files.md (Setup). `known`: the disc's version, so its counts hold.
+std::vector<std::string> leftOut(const fs::path& dir, bool known) {
+  struct Kind {
+    const char *folder, *files, *what;
+    int whole;
+  };
+  static const Kind kinds[] = {{"data/movies", "*.smk", "movies", 102}, {"data/sound", "music*.wav", "music tracks", 40}};
+  std::vector<std::string> said;
+  for (const Kind& k : kinds) {
+    int have = 0;
+    std::error_code ec;
+    const std::string folder = rekit::any_case_path(dir.string(), k.folder);
+    if (!folder.empty())
+      for (const fs::directory_entry& e : fs::directory_iterator(folder, ec)) have += glob(k.files, e.path().filename().string().c_str());
+    if (have != 0 && (!known || have >= k.whole)) continue;
+    said.push_back((have == 0 ? std::string("That copy has none of the game's ")
+                              : "That copy lacks " + std::to_string(k.whole - have) + " of the game's " + std::to_string(k.whole) + " ") +
+                   k.what + ". The game plays without them. The disc, or an image of it, has them all.");
+  }
+  return said;
+}
+
 }  // namespace
 
 rekit::SourceRules rules() {
@@ -541,6 +563,7 @@ Installed install(const rekit::Found& found, const std::string& out,
     for (const std::string& m : c.missing) what += (what.empty() ? "" : ", ") + m;
     return fail(std::string("That copy of ") + kTitle + " lacks " + what + ": nothing was changed.");
   }
+  r.warnings = leftOut(tmp, !c.version.empty());
   if (!(inside ? rekit::put_in_folder(tmp.string(), dest.string(), kMarker, ec)
                : rekit::swap_in_folder(tmp.string(), dest.string(), kMarker, ec))) {
     const std::string because = ec.message();
@@ -619,6 +642,7 @@ rekit::sdl::Game kitGame() {
     o.summary = r.ok          ? std::string(kTitle) + " is set up: " + std::to_string(r.files) + " files copied into " + r.dir + "."
                 : r.cancelled ? "Stopped. Nothing was changed."
                               : r.error;
+    o.warnings = r.warnings;
     return o;
   };
   return g;

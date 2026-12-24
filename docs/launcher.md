@@ -35,7 +35,14 @@ signed catalog (the two addresses and the public key the siblings use), this gam
 backup keeps first (`mcg.cfg` and `data/savegame` in the write folder). A development build refuses. No count of any
 kind is sent (`counts_on` is false): the game has no switch for it yet.
 
+**A stopped update.** A copy in a plain folder (the Windows zip, the Linux tarball) is updated in place, file by file,
+and only what its files record or the new release names is touched (BT-250; the kit's DESIGN.md, A folder's update).
+`main` calls `rekit::sdl::mend_update_at_start` first, before `--status` or any other answer: an update that stopped
+before the program was swapped is put back, one after it is finished, and a game file the player had changed goes to
+`kept files`. It is said on stderr and in `update.log` in the player's folder. With no such update nothing is written.
+
 ## The files record
 
 A package carries `rebuild-files.sha256` at the top of its files (`extern/re-kit/tools/files_manifest.py`, run
-before sealing: the packaging story, MC1-306); CHECK MY FILES (`rekit::check_files`) compares a copy with it.
+before sealing: the packaging story, MC1-306). CHECK MY FILES (`rekit::check_files`) compares a copy with it, and an
+update of a plain folder needs it, in the copy and in the release.

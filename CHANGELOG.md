@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- Movies and briefings keep their speed and their sound on a computer that can't show every picture in time.
+- From this version on, updating a copy you unpacked yourself no longer refuses when its folder holds files of yours.
+  The update touches only the game's own files, and one that is stopped part way is put back or finished the next time
+  the game starts.
+- The setup finds the game in a Downloads folder with hundreds of files in it.
+- When the copy you set up from lacks movies or music, the setup says so. The game plays without them.
+- CHECK MY FILES writes nothing into the folder it checks.
+- On Windows, uninstalling leaves the game files alone when their folder is a link to another place.
+
 ## 1.1.2
 
 - On Linux and the Steam Deck, missions start and end again; the game stopped with "buffer overflow detected".

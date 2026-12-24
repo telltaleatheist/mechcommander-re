@@ -13,8 +13,10 @@
 #include "check.h"
 #include "file_url.h"
 #include "frontend/sdl/launcher.h"
+#include "rekit/folder_update.h"
 #include "rekit/hash.h"
 #include "rekit/manifest.h"
+#include "rekit/player_files.h"
 #include "rekit/sdl/update_serve.h"
 #include "rekit/status.h"
 #include "rekit/update.h"
@@ -204,6 +206,58 @@ TEST(launcher_updates_from_a_served_release) {
   }
   EXPECT(backed_cfg && backed_save);
   EXPECT(read(user / rekit::kUpdateNoteName).find("agent=launcher") != std::string::npos);
+}
+#endif
+
+#if !defined(_WIN32)  // Windows's own helper: the kit's tests, and a stand-in release's
+namespace {
+struct Stopped {};
+}  // namespace
+
+// MC1-458: the program in a plain folder with files of the player's, its update stopped before the program was swapped
+// (the old version is put back) or after (the new one is finished), asked --status first thing.
+TEST(launcher_a_stopped_update_is_mended_before_status_answers) {
+  for (const bool swapped : {false, true}) {
+    const fs::path d = scratch(swapped ? "launcher_stop_after" : "launcher_stop_before"), copy = d / "Downloads", user = d / "user";
+    std::string error;
+    const auto lay = [&](const fs::path& to, bool runs, const char* rules) {
+      put(to / "mcg", "a program not run here");
+      if (runs) fs::copy_file(MCG_PROGRAM, to / "mcg", fs::copy_options::overwrite_existing);
+      put(to / "data/rules.txt", rules);
+      EXPECT(rekit::write_manifest(to.string(), {}, nullptr, &error));
+    };
+    lay(copy, !swapped, "old rules");
+    put(copy / "data/rules.txt", "the player's rules"), put(copy / "taxes.pdf", "the player's"), put(copy / "data/notes.txt", "the player's too");
+    const fs::path fresh = rekit::stage_folder_update(copy.string(), &error);
+    fs::create_directories(fresh);
+    lay(fresh, swapped, "new rules");
+    EXPECT(rekit::prepare_folder_update(copy.string(), "mcg", {"install"}, "", "", &error));
+    if (!swapped)
+      rekit::disk_step = [](const char*, const std::string& path) {
+        if (fs::path(path).filename() == "mcg") throw Stopped{};
+        return true;
+      };
+    try {
+      rekit::swap_folder_update(copy.string(), &error);
+    } catch (const Stopped&) {
+    }
+    rekit::disk_step = nullptr;
+    EXPECT(read(copy / "data/rules.txt") == "new rules" && fs::file_size(copy / "mcg") == fs::file_size(MCG_PROGRAM));
+    const std::string cmd = "SDL_VIDEO_DRIVER=dummy SDL_AUDIO_DRIVER=dummy '" + (copy / "mcg").string() + "' --status --write-dir '" + user.string() + "' 2>/dev/null";
+    std::string out;
+    int code = -1;
+    if (FILE* pipe = popen(cmd.c_str(), "r")) {
+      for (int c; (c = std::fgetc(pipe)) != EOF;) out.push_back(char(c));
+      code = pclose(pipe);
+    }
+    rekit::Status s;
+    EXPECT(code == 0 && std::count(out.begin(), out.end(), '\n') == 1 && rekit::parse_status(out, &s, &error) && s.game == "mcg");
+    EXPECT(read(copy / "data/rules.txt") == (swapped ? "new rules" : "the player's rules"));
+    EXPECT(fs::exists(copy / "kept files/data/rules.txt") == swapped && (!swapped || read(copy / "kept files/data/rules.txt") == "the player's rules"));
+    EXPECT(read(copy / "taxes.pdf") == "the player's" && read(copy / "data/notes.txt") == "the player's too");
+    EXPECT(!fs::exists(copy / rekit::kUpdateStage) && !fs::exists(copy / rekit::kUpdateLock));
+    EXPECT(read(user / rekit::kUpdateLogName).find(swapped ? "last steps done" : "put back") != std::string::npos);
+  }
 }
 #endif
 

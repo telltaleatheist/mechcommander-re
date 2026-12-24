@@ -14,6 +14,7 @@
 #include "frontend/sdl/setup.h"
 #include "rekit/disc_images.h"
 #include "rekit/family.h"
+#include "rekit/sdl/update.h"
 #include "upgrades/filter/filter.h"
 #include "upgrades/sharp/sharp.h"
 #include "upgrades/widescreen/widescreen.h"
@@ -92,6 +93,7 @@ int main(int argc, char** argv) {
   rekit::register_disc_images();                // rekit_core plus rekit_disc (rekit/disc_images.h)
   {
     const std::vector<std::string> args(argv + 1, argv + argc);
+    rekit::sdl::mend_update_at_start(sdlfe::setup::userFolder(args));  // MC1-458: docs/launcher.md (A stopped update)
     if (sdlfe::launcher::serves(args)) return sdlfe::launcher::answer(args);
     if (sdlfe::setup::serves(args)) return sdlfe::setup::answer(args);
   }

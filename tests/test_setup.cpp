@@ -165,6 +165,31 @@ TEST(setup_installs_from_a_disc_folder) {
   EXPECT(!half.ok && half.error.find("art.fst") != std::string::npos && !fs::exists(d / "half") && !fs::exists(d / "half.new"));
 }
 
+// MC1-458: a copy without movies or music is set up, and the setup says so apart from its summary (the kit's BT-244). Of
+// the disc's own version it also says how many are missing.
+TEST(setup_says_what_the_copy_lacks) {
+  const fs::path d = scratch("setup_lacks");
+  const auto warnings = [&](const char* user) {
+    rekit::sdl::SetupOptions o;
+    o.hidden = true, o.user_folder = (d / user).string(), o.default_out = S::defaultInstall(o.user_folder);
+    const rekit::sdl::SetupResult r = rekit::sdl::serve_setup(S::kitGame(), o, {"--install", (d / "disc").string()});
+    EXPECT(r.exit == rekit::kSetupReady);
+    return r.warnings;
+  };
+  const std::string rest = " The game plays without them. The disc, or an image of it, has them all.";
+  writeDisc(d / "disc");
+  EXPECT(warnings("unknown").empty());  // another version's: its counts aren't known
+  fs::remove_all(d / "disc/DATA/MOVIES"), fs::remove(d / "disc/DATA/SOUND/MUSIC01.WAV");
+  EXPECT(warnings("none") == std::vector<std::string>({"That copy has none of the game's movies." + rest, "That copy has none of the game's music tracks." + rest}));
+  const std::string program = rekit::any_case_path(MCG_GAME_DIR, "install/MCX.EXE");
+  EXPECT(!program.empty());
+  fs::copy_file(program, d / "disc/MCX.EXE", fs::copy_options::overwrite_existing);
+  char name[40];
+  for (int i = 1; i <= 102; ++i) std::snprintf(name, sizeof name, "DATA/MOVIES/PILOT%d.SMK", i), put(d / "disc" / name, "x");
+  for (int i = 1; i <= 37; ++i) std::snprintf(name, sizeof name, "DATA/SOUND/MUSIC%02d.WAV", i), put(d / "disc" / name, "x");
+  EXPECT(warnings("some") == std::vector<std::string>({"That copy lacks 3 of the game's 40 music tracks." + rest}));
+}
+
 // BT-200: the setup as --setup --install runs it, twice more over a copy the player added a file to and changed a game
 // file in. Both are kept: the added one where it was, the changed one in "kept files", the disc's in its place.
 TEST(setup_again_keeps_the_players_own_files) {

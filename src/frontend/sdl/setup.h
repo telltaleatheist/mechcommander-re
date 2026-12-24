@@ -27,6 +27,7 @@ std::string inPlace(const rekit::Found& found);
 struct Installed {
   bool ok = false, cancelled = false;
   std::string dir, error;
+  std::vector<std::string> warnings;  // MC1-458: docs/game-files.md (Setup)
   int files = 0;
 };
 Installed install(const rekit::Found& found, const std::string& out,

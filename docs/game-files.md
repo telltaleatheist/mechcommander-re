@@ -126,6 +126,11 @@ recipe"), in `src/frontend/sdl/setup.cpp`. Nothing of it is the original's.
   `data/sprites/sprites.pak` and `data/tiles/gtiles90.pak`; with some of them it is incomplete (`--status` lists what
   is missing), with none it is missing.
 
+- **What a copy lacks:** a copy can be whole and still have no movies or no music (a zip of an installed copy lacks the
+  three movies the installer leaves on the CD). The game plays without them: a movie is skipped, the music stays
+  silent. The setup then says so apart from its summary (the kit's `InstallResult::warnings`), on its last screen and in
+  the launcher: none of the 102 movies or the 40 music tracks, or, for the disc's own version, how many are missing.
+
 ## game/ and how to rebuild it
 
 ```
