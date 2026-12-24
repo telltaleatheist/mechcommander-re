@@ -2046,6 +2046,44 @@ TEST(mcg_campaign_plays_into_mission_2) {
   EXPECT(fs::exists(saves / "start1.pkk") && fs::exists(saves / "start2.pkk") && fs::exists(saves / "MIS0101.pkk"));
 }
 
+// MC1-454: the units' pictures show: the damage diagram of the mission's DATA page, and mission 2's purchasing screen (the
+// mech's icon and its diagram) and Ready Area (the diagram). Each diagram paints the colors of an undamaged part,
+// 0xe8 for its structure and 0xe6 for its armor (Logistics::init 0x006ef6ed's first tables).
+int32_t pixelsOf(const std::vector<uint8_t>& tga, uint8_t color, int x0, int y0, int x1, int y1) {
+  int32_t n = 0;
+  for (int y = y0; y < y1; y++)
+    for (int x = x0; x < x1; x++) n += tga[18 + 768 + size_t(y) * 640 + size_t(x)] == color;
+  return n;
+}
+
+TEST(mcg_unit_pictures_show) {
+  const fs::path write = fs::path(MCG_TEST_TMP) / "mcg_unit_pictures";
+  fs::remove_all(write);
+  fs::create_directories(write);
+  std::ofstream(write / "s.txt") << "0 seed 7\n700 click 480 160\n1200 drag 90 375 260 60\n1400 click 585 337\n"
+                                    "1750 click 28 440\n1760 click 145 98\n1830 shot\n2000 win 4\n2300 click 540 30\n"
+                                    "2900 click 60 62\n3100 shot\n3200 click 60 80\n3400 shot\n3410 quit\n";
+  int status = 0;
+  const std::string out = runProgram("--game '" + install() + "' --write-dir '" + write.string() + "' --script '" +
+                                         (write / "s.txt").string() + "'",
+                                     status);
+  EXPECT(status == 0);
+  EXPECT(out.find("shape table registered over a stale one") == std::string::npos);
+  std::vector<std::vector<uint8_t>> shot;
+  for (int i = 1; i <= 3; i++) {
+    shot.push_back(readAll((write / ("scrn000" + std::to_string(i) + ".tga")).string()));
+    EXPECT(shot.back().size() == 18 + 768 + 640 * 480);
+    if (shot.back().size() != 18 + 768 + 640 * 480) return;
+  }
+  const auto diagram = [](const std::vector<uint8_t>& s, int x0, int y0, int x1, int y1) {
+    return pixelsOf(s, 0xe8, x0, y0, x1, y1) > 500 && pixelsOf(s, 0xe6, x0, y0, x1, y1) > 300;
+  };
+  EXPECT(diagram(shot[0], 14, 98, 128, 204));                 // the mission's DATA page
+  EXPECT(diagram(shot[1], 446, 22, 526, 124));                // the first mech for sale
+  EXPECT(pixelsOf(shot[1], 0xe8, 219, 51, 247, 81) > 30);     // its icon
+  EXPECT(diagram(shot[2], 345, 24, 428, 124));                // the first mech of the Ready Area
+}
+
 // MC1-295: the first campaign's missions 1 to 3 played from the main menu to their results, with real orders (Hunter sent to a spot, then each of three
 // mechs sent across the map twice) and a scripted win, headless in a process of its own: no assert, no error file, status
 // 0, and each mission's saves in the write folder. `play` is the steps each mission is played before the win.

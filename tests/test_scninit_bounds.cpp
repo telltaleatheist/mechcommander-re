@@ -42,6 +42,7 @@
 #include "Object/warrior.h"
 #include "Sound/soundsys.h"
 #include "Terrain/terrain.h"
+#include "Vfx/canvas.h"
 #include "Terrain/terrmap.h"
 #include "Terrain/terrtxm.h"
 #include "abl/ablgame.h"
@@ -141,6 +142,7 @@ struct Saved {
         team->Team::destroy();
         ::operator delete(team);
       }
+    sprites::forgetTable(connectShape), sprites::forgetTable(waypointMarkers);
     std::free(connectShape);
     ::operator delete(waypointMarkers);
     size_t k = 0;
@@ -366,6 +368,7 @@ TEST(scninit_full_files) {
                     "GameSys \n");  // (their blocks are diff_mover_gs's and the elementals' tests')
   EXPECT(connectShape != nullptr && connectShape[36] == 'c');
   EXPECT(waypointMarkers != nullptr && waypointMarkers[40] == 'w');
+  EXPECT(sprites::tableAt(connectShape).size == 37 && sprites::tableAt(waypointMarkers).size == 41);  // MC1-454: drawn
   EXPECT(MaxVisualRadius == float(500.0 * 1.4142) && WeaponRange[2] == 270.0f && DefaultAttackRange == 80.0f);
   EXPECT(visualRangeTable[0] == 0 && visualRangeTable[255] == 765);
   EXPECT(drawRevealedTacMap == 255 && forceAlways == 0 && footPrints == 1);

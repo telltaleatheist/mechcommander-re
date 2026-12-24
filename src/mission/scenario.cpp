@@ -41,6 +41,7 @@
 #include "Object/wchunk.h"
 #include "Sound/soundsys.h"
 #include "Terrain/terrain.h"
+#include "Vfx/canvas.h"
 #include "abl/ablgen.h"
 #include "ai/move.h"
 #include "crt/ftol.h"
@@ -711,6 +712,7 @@ void Scenario::destroy() {
   }
   openList = nullptr;
   ABLi_close();
+  sprites::forgetTable(waypointMarkers);
   ::operator delete(waypointMarkers);
   waypointMarkers = nullptr;
 }

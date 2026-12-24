@@ -40,6 +40,7 @@
 #include "Terrain/terrain.h"
 #include "Terrain/terrmap.h"
 #include "abl/ablgame.h"
+#include "Vfx/canvas.h"
 #include "Vfx/sprites.h"
 #include "abl/ablgen.h"
 #include "ai/move.h"
@@ -85,6 +86,7 @@ void Scenario::initPrelude() {
     if (file.open(name, READ, 0x32) == 0) {
       connectShape = static_cast<uint8_t*>(std::malloc(file.fileSize()));
       if (connectShape != nullptr) file.read(connectShape, int32_t(file.fileSize()));
+      sprites::registerTable(connectShape, file.fileSize());  // FIX (A): docs/fixes.md (Scenario::initPrelude).
       file.close();
     }
   }
@@ -94,9 +96,11 @@ void Scenario::initPrelude() {
     File file;
     if (file.open(name, READ, 0x32) == 0) {
       // FIX (A): docs/fixes.md (Scenario::initPrelude).
+      sprites::forgetTable(waypointMarkers);
       ::operator delete(waypointMarkers);
       waypointMarkers = static_cast<uint8_t*>(::operator new(file.fileSize(), std::nothrow));
       if (waypointMarkers != nullptr) file.read(waypointMarkers, int32_t(file.fileSize()));
+      sprites::registerTable(waypointMarkers, file.fileSize());
       file.close();
     }
   }
@@ -1118,6 +1122,7 @@ int32_t Scenario::initFinish(ScenarioInitState& state) {
   }
   noise = 1;
   noiseOdds = 100;
+  sprites::forgetTable(connectShape);
   std::free(connectShape);
   connectShape = nullptr;
   return 0;

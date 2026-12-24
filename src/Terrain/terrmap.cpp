@@ -40,6 +40,7 @@
 #include <vector>
 #include "Object/artlry.h"
 #include "Object/contact.h"
+#include "Vfx/canvas.h"
 #include "Vfx/sprites.h"
 #include "Vfx/vfx3d.h"
 #include "crt/ftol.h"
@@ -233,6 +234,7 @@ void TacticalMap::destroy() {
   }
   destroyObject(object7b8);
   destroyObject(object7b4);
+  sprites::forgetTable(heapBlock7cc);  // FIX (A): docs/fixes.md (TacticalMap: the damage picture)
   guiHeap->free(heapBlock7cc);  // 0x74258a
   heapBlock7cc = nullptr;
   inside = 0;
@@ -870,6 +872,7 @@ void TacticalMap::SetID(int32_t partId) {
   }
   path.init(artPath, name, ".shp");  // 0x78e540
   if (file.open(path, READ, 0x32) != 0) Fatal(0, "Unable to open damage display shape file", nullptr);
+  sprites::forgetTable(heapBlock7cc);
   if (heapBlock7cc != nullptr) guiHeap->free(heapBlock7cc);
   heapBlock7cc = guiHeap->malloc(file.getLength());
   if (heapBlock7cc == nullptr) {
@@ -877,6 +880,7 @@ void TacticalMap::SetID(int32_t partId) {
     Fatal(0, "Not enough memory for damage display shape file", nullptr);
   }
   file.read(static_cast<uint8_t*>(heapBlock7cc), int32_t(file.getLength()));
+  sprites::registerTable(heapBlock7cc, file.getLength());  // FIX (A): docs/fixes.md (TacticalMap: the damage picture)
   file.close();
   shown = object;  // 0x7468e9
   draw();  // vtable +0x40
