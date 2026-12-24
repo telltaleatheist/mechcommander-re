@@ -302,8 +302,8 @@ the compiler checked them:
   0x5f, 0x62) and key 0x64 do nothing at all and give 0, without reading their arguments.
 
 The game's state the ported built-ins read goes through `ablGameState` (the mission's clock and time limit, the
-pilots and their statuses, the timers, the tick count, whether this is a network server): the game fills it from
-its objects as their classes are ported. `gettimeleft` is the seconds left (not below 0), or -1 with no limit; `checktimer` the seconds left on a timer as an unsigned
+pilots and their statuses, the timers, the tick count, whether this is a network server): `installGameHooks` links
+every one to the running game ("The real hooks" below). `gettimeleft` is the seconds left (not below 0), or -1 with no limit; `checktimer` the seconds left on a timer as an unsigned
 difference (a timer run out reads as about 4.29 million; 0 for none); `getwarriorstatus` a pilot's status by the mission's pilot number (1 up), -1 for no such pilot;
 `getrelativepositiontopoint` gives the point (x, y) at an angle and distance from another, both read as reals whatever
 their type; `getglobalvalue` /
@@ -930,6 +930,24 @@ unit, are `abl_pilots_orders_with_no_pilot` and `abl_pilots_orders_with_no_vehic
 `installGameHooks` (`src/abl/ablgamereal.cpp`, called by `installHonorB`) installs the hooks the ported classes answer
 (see docs/fixes.md); a mover's, building's, gate's and bridge's fields are read through `moverField` and
 `buildingField` before `classField` is asked. The tests still install their own hooks over these.
+
+`installGameHooks` also fills `ablGameState` (MC1-452). Up to 1.1.1 nothing did but the tests, so in the game itself:
+
+| Built-in | It answered | The original's answer | Campaign scripts that ask |
+|---|---|---|---|
+| `gettime` | 0 | `actualTime` (`0x008093f8`) | all 44; 26 act on it: scheduled units, alarms, delays |
+| `gettimeleft` | -1 (no limit) | the scenario's limit (+0x290) less the clock | all 44; eight have a limit |
+| `checktimer` | 0 (run out) | the seconds left on the application's timer | all 44: every mission's last seconds, and waits in ten |
+| `getwarriorstatus` | -1 | the pilot's +0x34 | none |
+| `getrelativepositiontopoint` | the map's middle | `relativePositionToPoint` (`0x006b8fb0`) | none |
+| `print` | nothing | a line in the chat window | two (their print is left out: no `#print_on`) |
+
+The two others are a debug file (`scriptmsg.dbg`) and the script profiler's clock, which the game never turns on
+(`ABLi_init`'s eighth argument is 0, `Scenario::initScript`). The mission's clock is written by `Scenario::update` (`0x0072fa10`)
+alone, which a paused mission doesn't reach (`Scenario::run`, `0x007368d2`), and set to 0 when a mission starts
+(`0x00736465`). It isn't saved: a save is made between missions. The differential tests set these links themselves, so
+they passed; `script_links_are_all_set_at_the_start`, `script_links_read_the_running_mission` and
+`mcg_mission_scripts_make_units_on_the_clock` look at the ones the program sets.
 
 ## General orders (MC1-293)
 

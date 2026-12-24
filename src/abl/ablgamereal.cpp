@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <cstring>
 
+#include "Lib/File.h"
 #include "Object/comndr.h"
 #include "Object/elemntl.h"
 #include "Object/gvehicl.h"
@@ -12,7 +13,14 @@
 #include "Object/mover.h"
 #include "Object/team.h"
 #include "Object/warrior.h"
+#include "Terrain/terrmap.h"
 #include "abl/ablgame.h"
+#include "abl/ablgen.h"
+#include "ai/move.h"
+#include "gui/asystem.h"
+#include "gui/atextbox.h"
+#include "gui/atimer.h"
+#include "gui/display.h"
 #include "gui/events.h"
 #include "mission/scenario.h"
 #include "sprite/mactor.h"
@@ -79,12 +87,59 @@ MoverGroup* commanderGroup(int32_t commander, int32_t group) {
   return CommanderTable[commander]->getGroup(group);
 }
 
+// The global scenario's pilot (+0x218, from 1 up to +0x214), or null.
+MechWarrior* scenarioWarrior(uint32_t id) {
+  int32_t count = 0;
+  MechWarrior** const list = scenarioWarriors(&count);
+  return list != nullptr && id <= uint32_t(count) ? list[id] : nullptr;
+}
+
+uint32_t tickCountReal() { return ::display.tickCount != nullptr ? ::display.tickCount() : 0; }  // GetTickCount
+
+// FIX (A): docs/fixes.md (installGameHooks): what the standard built-ins (ablxstd.cpp) read of the game.
+void installGameState() {
+  AblGameState& s = ablGameState;
+  // actualTime, 0x008093f8 (0x0062f8d0, 0x0062f90a): installGameHooks
+  s.timeLimit = [] { return events.scenario != nullptr ? events.scenario->timeLimit : -1; };  // +0x290: 0x0062f8f0
+  s.numWarriors = [] {  // +0x214: 0x0062fd00
+    int32_t count = 0;
+    return scenarioWarriors(&count) != nullptr ? uint32_t(count) : 0u;
+  };
+  s.warrior = [](uint32_t id) { return scenarioWarrior(id) != nullptr ? 1 : 0; };
+  s.warriorStatus = [](uint32_t id) { return scenarioWarrior(id)->field34; };
+  s.getTimer = [](int16_t id, uint32_t* start, uint32_t* duration) {  // application +0xae4: 0x006329e0
+    aTimer* const t = application != nullptr && application->timerManager != nullptr
+                          ? application->timerManager->GetTimer(application, id)
+                          : nullptr;
+    if (t == nullptr) return 0;
+    *start = t->last;         // +0x04
+    *duration = t->interval;  // +0x00
+    return 1;
+  };
+  s.tickCount = tickCountReal;
+  s.timeGetTime = tickCountReal;  // 0x0077a304 (import)
+  s.relativePositionToPoint = [](float result[3], const float point[3], float angle, float distance, uint32_t flags) {
+    const vector_3d to = relativePositionToPoint(vector_3d{point[0], point[1], point[2]}, angle, distance, flags);
+    result[0] = to.x, result[1] = to.y, result[2] = to.z;  // 0x00635cb0
+  };
+  s.chatPrint = [](char* text) {  // 0x0062f246: terrainTacticalMap (0x00809ef4) +0x7bc
+    TacticalMap* const map = Terrain::terrainTacticalMap;
+    if (map != nullptr && map->chatWindow != nullptr) map->chatWindow->processChatString(0, text, -1);
+  };
+  s.writeDebugFile = [](const char* name, const char* text) {  // 0x00636441
+    File file;
+    file.create(name);
+    file.writeString(text);
+    file.close();
+  };
+}
 }  // namespace
 
 void installGameHooks() {
   ablGameState.actualTime = [] {
     return events.actualTime;
   };
+  installGameState();
   AblGameHooks& h = ablGameHooks;
   h.networkGame = [] { return events.MPlayer != nullptr ? 1 : 0; };
   h.groupMovers = [](int32_t commander, int32_t group, GameObject** list) -> int32_t {

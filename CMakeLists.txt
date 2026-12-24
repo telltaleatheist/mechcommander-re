@@ -360,6 +360,7 @@ add_executable(mcgtests
   tests/test_testnames.cpp
   tests/test_mover_gs_bounds.cpp
   tests/test_pilot_hooks.cpp
+  tests/test_script_links.cpp
   tests/test_misslog_bounds.cpp
   tests/test_logmulti_bounds.cpp
   tests/test_logmain_bounds.cpp

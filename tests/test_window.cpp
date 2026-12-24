@@ -1944,6 +1944,33 @@ std::string runProgram(const std::string& args, int& status) {
   return out;
 }
 
+// MC1-452: the mission scripts run on the mission's clock (gettime, 0x0062f8d0): mission 1_5 and the expansion's 1_2 make
+// their scheduled units (parts 897 to 899) in the first 16 seconds, none of them before the third.
+TEST(mcg_mission_scripts_make_units_on_the_clock) {
+  const auto made = [](const std::string& out, const std::string& from, const std::string& to) {
+    const size_t at = out.find(from), end = out.find(to);
+    EXPECT(at != std::string::npos && end != std::string::npos);
+    int32_t units = 0;
+    if (at == std::string::npos || end == std::string::npos) return units;
+    const std::string part = out.substr(at, end - at);
+    for (const char* mover : {"  mover 897 ", "  mover 898 ", "  mover 899 "}) units += part.find(mover) != std::string::npos;
+    return units;
+  };
+  for (const char* mission : {"mis0105", "mcx0102"}) {
+    const fs::path write = fs::path(MCG_TEST_TMP) / "mcg_script_clock" / mission;
+    fs::remove_all(write);
+    fs::create_directories(write);
+    std::ofstream(write / "s.txt") << "0 seed 7\n0 steady\n0 lockstep\n60 state\n60 world\n500 state\n500 world\n501 quit\n";
+    int status = 0;
+    const std::string out = runProgram("--game '" + install() + "' --write-dir '" + write.string() + "' --mission " + mission +
+                                           " --script '" + (write / "s.txt").string() + "'",
+                                       status);
+    EXPECT(status == 0);
+    EXPECT(made(out, "state 60:", "world 60:") == 0);
+    EXPECT(made(out, "state 500:", "world 500:") == 3);
+  }
+}
+
 // MC1-258: the campaign plays from the main menu through mission 1, its results and the next briefing into mission 2,
 // driven by the script runner (docs/shell.md), headless, in a process of its own, with no assert. The shots are
 // compared by the screen's regions: the briefing's chrome is the same on each briefing, mission 2 stands still between
