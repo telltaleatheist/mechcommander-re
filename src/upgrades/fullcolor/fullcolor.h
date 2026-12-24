@@ -27,6 +27,8 @@ void record(const uint8_t* buffer, int64_t at, uint32_t row, uint8_t dest, uint8
 
 // After the buffer's RGB is made through `colors` (argb holds one 0x00RRGGBB per pixel of `pixels`): pixels still holding the index a blend wrote take the exact color,
 // scaled by how far the palette has moved since the blend (a fade). Clears the side record for the next frame.
+// pending: the next apply on `pixels` has a blend's color to put in.
+bool pending(const uint8_t* pixels);
 void apply(const uint8_t* pixels, int64_t count, const uint8_t* colors, uint32_t* argb);
 
 }  // namespace upgrades::fullcolor

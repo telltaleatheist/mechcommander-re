@@ -1163,6 +1163,9 @@ aSmackerWindow* movieWindow() {
   return movieRun.inWindow ? static_cast<aSmackerWindow*>(smackWindowPointer) : application->smackerWindow;
 }
 uint32_t fastClock = 0;
+uint32_t movieSlowMs = 0;       // every picture takes this long to show (MC1-455)
+size_t movieLooks = 0;          // pictures presented while the movie played
+std::chrono::steady_clock::time_point movieFirst, movieLast;  // the first of them, and the last
 double movieClockSkew = 1.0;  // the movies' clock runs at this many times the real one (1: not set)
 size_t movieWindowFrames = 12;  // a movie in a window is let go at this frame
 std::chrono::steady_clock::time_point movieClockStart;
@@ -1191,8 +1194,9 @@ void playMovie(const char* name, bool inWindow, bool fast, std::vector<int16_t>*
   sdlfe::useSdlDisplay();
   sdlfe::useSdlAudio();
   sdlfe::captureAudio(heard);
+  movieLooks = 0;
   fastClock = 0;
-  if (fast) smk::clock = [] { return fastClock += 70; };
+  if (fast) smk::clock = [] { return uint32_t((++fastClock * uint64_t(6666) + 99) / 100); };
   if (!fast && movieClockSkew != 1.0) {
     movieClockStart = std::chrono::steady_clock::now();
     smk::clock = [] {
@@ -1205,6 +1209,11 @@ void playMovie(const char* name, bool inWindow, bool fast, std::vector<int16_t>*
   display.present = [](const uint8_t* pixels, int32_t w, int32_t h, const uint8_t* c) {
     const aSmackerWindow* movie = movieWindow();
     const bool playing = movie && movie->smack;
+    if (playing) {
+      movieLast = std::chrono::steady_clock::now();
+      if (movieLooks++ == 0) movieFirst = movieLast;
+      if (movieSlowMs != 0) std::this_thread::sleep_for(std::chrono::milliseconds(movieSlowMs));
+    }
     if (playing && w == 640 && h == 480) {
       const MovieRun& m = movieRun;
       std::vector<uint8_t> part(size_t(m.w) * size_t(m.h));
@@ -1425,6 +1434,7 @@ struct Heard {
   bool centered = true;    // both channels equal, throughout
   size_t compared = 0;     // samples of the track checked against what was heard
   size_t wrong = 0;        // of those, the ones that differ
+  double played = 0;       // seconds of sound the device took from the track's start to the end of the run
 };
 
 Heard heardAgainstDecoded(const char* name, bool inWindow, size_t frames, double skew) {
@@ -1432,6 +1442,7 @@ Heard heardAgainstDecoded(const char* name, bool inWindow, size_t frames, double
   movieClockSkew = skew;
   movieWindowFrames = frames;
   playMovie(name, inWindow, false, &heard, inWindow ? 0 : frames);
+  shell.escapedSmackerMovie = 0;
   movieClockSkew = 1.0;
   movieWindowFrames = 12;
   Heard out;
@@ -1469,6 +1480,7 @@ Heard heardAgainstDecoded(const char* name, bool inWindow, size_t frames, double
   if (lead + kKey > mono.size()) return out;
   out.found = true;
   lead -= first;
+  out.played = double(mono.size() - lead) / 22050.0;
   out.compared = frames > 8 ? (frames - 8) * samplesPerFrame : 0;
   for (size_t i = 0; i < out.compared && i < want.size(); ++i)
     out.wrong += lead + i >= mono.size() || mono[lead + i] != want[i];
@@ -1503,6 +1515,27 @@ TEST(mcg_movie_sound_in_a_window_is_whole) {
   headless();
   expectWholeSound(heardAgainstDecoded(kMovie, true, 120, 1.0));
   expectWholeSound(heardAgainstDecoded("data\\movies\\mcxvid1.smk", true, 120, 1.0));
+}
+
+// MC1-455: every picture takes a fifth of a second to show, three of the movie's: pictures are dropped, the sound comes out
+// whole and the movie ends when it should (362 frames at 15 a second). Then the briefing's way, in a window.
+TEST(mcg_slow_pictures_leave_a_movie_its_sound_and_its_time) {
+  headless();
+  movieSlowMs = 200;
+  // The time is the sound device's: SDL's dummy one runs a little slow under load.
+  const auto run = [](const char* name, bool inWindow, size_t frames) {
+    const Heard h = heardAgainstDecoded(name, inWindow, frames, 1.0);
+    expectWholeSound(h);
+    const double length = double(frames) * 0.06666, wall = std::chrono::duration<double>(movieLast - movieFirst).count();
+    std::printf("  %zu frames (%.2f s) in %.2f s of sound, %.2f by the clock, %zu pictures shown, each held 200 ms\n", frames, length,
+                h.played, wall, movieLooks);
+    EXPECT(h.played > length - 0.3 && h.played < length + 1.0);
+    EXPECT(movieLooks > frames / 6 && movieLooks < frames / 2);
+  };
+  run("data\\movies\\mcxvid4.smk", false, 362);
+  EXPECT(movieRun.framesAfter == 2);
+  run(kMovie, true, 120);
+  movieSlowMs = 0;
 }
 
 // The debug start's map (MC1-46): a map shown with no units fills the screen with its ground, and the cursor at an
@@ -4009,6 +4042,93 @@ TEST(pixel_filter_scales_as_the_published_rules) {
   EXPECT(none == "bugfixes = 1\nresolution = 1920x1080\npixel_filter = none\n");
 }
 
+// MC1-455: a part of the frame filtered with four pixels round it is, in the part and the pixel round it, the whole frame
+// filtered.
+TEST(pixel_filter_of_a_part_is_the_whole_frames) {
+  namespace pf = upgrades::filter;
+  constexpr int W = 90, H = 70, X = 21, Y = 13, PW = 40, PH = 33, R = 4;
+  std::vector<uint32_t> frame(size_t(W) * H);
+  uint32_t seed = 7;
+  for (uint32_t& p : frame) seed = seed * 1103515245u + 12345u, p = (seed >> 16) % 3;  // three colors: corners everywhere
+  std::vector<uint32_t> whole, part;
+  for (pf::Kind k : {pf::Kind::none, pf::Kind::scale2x, pf::Kind::scale3x, pf::Kind::scale4x}) {
+    const int n = pf::factor(k);
+    pf::apply(k, frame.data(), W, H, whole);
+    pf::apply(k, frame.data() + size_t(Y - R) * W + (X - R), PW + 2 * R, PH + 2 * R, part, W);
+    EXPECT(part.size() == size_t((PW + 2 * R) * (PH + 2 * R) * n * n));
+    int32_t wrong = 0;
+    for (int y = (Y - 1) * n; y < (Y + PH + 1) * n; ++y)
+      for (int x = (X - 1) * n; x < (X + PW + 1) * n; ++x)
+        wrong += whole[size_t(y) * W * n + size_t(x)] != part[size_t(y - (Y - R) * n) * (PW + 2 * R) * n + size_t(x - (X - R) * n)];
+    EXPECT(wrong == 0);
+  }
+}
+
+// MC1-455: the display makes a frame's picture once and only the part shown; the window's picture after a change (the
+// palette, the part shown, the filter, a pixel) is the one a display just opened gives.
+TEST(sdl_a_frame_shown_again_is_remade_when_its_picture_changes) {
+  headless();
+  namespace pf = upgrades::filter;
+  namespace ws = upgrades::widescreen;
+  const Display saved = display;
+  const ws::Settings savedSize = ws::settings();
+  bool (*const savedView)(ws::Shown*) = ws::movieView();
+  const pf::Kind savedKind = pf::kind();
+  sdlfe::useSdlDisplay();
+  ws::settings() = ws::Settings{1440, 900, false};
+  static ws::Shown part;
+  part = {64, 66, 640, 348};
+  ws::movieView() = [](ws::Shown* m) { return *m = part, true; };
+  sdlfe::requestOutputSurface(1440, 900);
+  constexpr int W = 768, H = 480;
+  std::vector<uint8_t> pixels(size_t(W) * H), colors(1024, 0);
+  uint32_t seed = 3;
+  for (uint8_t& p : pixels) seed = seed * 1103515245u + 12345u, p = uint8_t((seed >> 16) % 4);
+  for (int i = 0; i < 16; ++i) colors[size_t(i)] = uint8_t(i * 15);
+  const auto shot = [&] {
+    const std::string path = std::string(MCG_TEST_TMP) + "/shown_again.bmp";
+    fs::remove(path);
+    sdlfe::requestOutputShot(path);
+    display.present(pixels.data(), W, H, colors.data());
+    std::ifstream in(path, std::ios::binary);
+    return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  };
+  pf::kind() = pf::Kind::scale4x;
+  EXPECT(display.open("mcg shown again", W, H, false));
+  std::vector<std::string> kept, fresh;
+  for (const bool reopen : {false, true}) {
+    std::vector<std::string>& out = reopen ? fresh : kept;
+    const auto next = [&] {
+      if (reopen) {
+        display.close();
+        sdlfe::requestOutputSurface(1440, 900);
+        EXPECT(display.open("mcg shown again", W, H, false));
+      }
+      out.push_back(shot());
+    };
+    pf::kind() = pf::Kind::scale4x, part = {64, 66, 640, 348}, colors[4] = 60, pixels[200 * W + 300] = 0;
+    next();
+    next();                                  // again
+    colors[4] = 200, next();                 // the palette
+    part = {0, 0, 640, 480}, next();         // another part of the same frame
+    pixels[200 * W + 300] = 3, next();       // a pixel
+    pf::kind() = pf::Kind::none, next();     // the filter
+    pf::kind() = pf::Kind::scale2x, next();
+  }
+  EXPECT(kept.size() == 7 && fresh.size() == 7);
+  for (size_t i = 0; i < kept.size() && i < fresh.size(); ++i) {
+    EXPECT(kept[i].size() > 1440u * 900 * 3 && kept[i] == fresh[i]);
+    if (i > 0) EXPECT((kept[i] == kept[i - 1]) == (i == 1));
+  }
+  display.close();
+  sdlfe::requestOutputSurface(0, 0);
+  ws::movieView() = savedView;
+  ws::settings() = savedSize;
+  pf::kind() = savedKind;
+  display = saved;
+  SDL_Quit();
+}
+
 // MC1-414: with the filter "none" the display shows the frame as it always did (each game pixel its palette color, 2x2
 // on a surface twice the frame); "scale2x" changes the staircase's corners and nothing else; "none" again is the first
 // frame byte for byte.
@@ -4573,6 +4693,8 @@ struct MovieFill {
     std::vector<uint8_t> pixels, colors;
   };
   std::vector<Taken> taken;
+  std::string log;  // what it saw, printed when the movies aren't the ones wanted
+  std::chrono::steady_clock::time_point began = std::chrono::steady_clock::now();
 };
 MovieFill movieFill;
 bool (*movieFillPeekNext)(DisplayMessage*) = nullptr;
@@ -4618,6 +4740,15 @@ void movieFillWindow() {
   SDL_free(all);
 }
 
+void movieFillNote(int frame, const char* what) {
+  MovieFill& m = movieFill;
+  char line[200];
+  std::snprintf(line, sizeof line, "    %.2f s, look %d: %s, movie frame %d, %d high, taken %zu, state %d, movie %d\n",
+                std::chrono::duration<double>(std::chrono::steady_clock::now() - m.began).count(), frame, what, m.lastFrame, m.height,
+                m.taken.size(), events.mission ? int(events.mission->state) : -1, events.mission ? int(events.mission->movieId) : -1);
+  m.log += line;
+}
+
 // MC1-331: docs/widescreen.md. aSystem::run (0x00614490) peekMessage; the closing: Mission +0x14 = 3, state 10.
 void movieFillLook(int frame) {
   MovieFill& m = movieFill;
@@ -4629,6 +4760,8 @@ void movieFillLook(int frame) {
     if (w != m.shotOf || s != m.smack || int32_t(s->Height) != m.height || int32_t(s->FrameNum) < m.lastFrame) {
       m.shotOf = w, m.smack = s, m.height = int32_t(s->Height);
       m.taking = m.escaped = false;
+      m.lastFrame = int32_t(s->FrameNum);
+      movieFillNote(frame, "a movie");
     }
     m.lastFrame = int32_t(s->FrameNum);
     if (!m.taking && s->FrameNum >= 5) {
@@ -4642,8 +4775,10 @@ void movieFillLook(int frame) {
       winput::key(0x1b, 0, false, true);
       winput::key(0x1b, 0, false, false);
       m.escaped = true;
+      movieFillNote(frame, "Escape");
     }
   } else if (m.shotOf != nullptr) {
+    movieFillNote(frame, "its end");
     shell.escapedSmackerMovie = 0;
     m.shotOf = nullptr, m.smack = nullptr, m.lastFrame = -1;
   } else if (m.taken.size() >= m.wantMovies && frame >= m.shotAt + 6) {
@@ -4652,6 +4787,7 @@ void movieFillLook(int frame) {
     shell.escapedSmackerMovie = 0;
     events.mission->movieId = 3, events.mission->state = 10;
     m.closingAsked = true;
+    movieFillNote(frame, "the closing asked for");
   }
   if (frame > 100000) display.postQuit();
 }
@@ -4698,11 +4834,12 @@ TEST(mcg_widescreen_full_screen_movies_fill_the_screen) {
     o.desktop = resolution == "off" ? "1920x1080" : resolution;
     o.fullColor = "off";
     o.eachFrame = movieFillFrame;
-    o.frames = 20000;
+    o.frames = 1800;  // game steps, none while a movie plays: a minute with none
     EXPECT(sdlfe::run_app(o) == 0);
     if (display.peekMessage == movieFillPeek) display.peekMessage = movieFillPeekNext;
     if (display.present == movieFillPresent) display.present = movieFillPresentNext;
     EXPECT(movieFill.taken.size() == movies);
+    if (movieFill.taken.size() != movies) std::printf("  %s: %zu movies, not %zu\n%s", resolution.c_str(), movieFill.taken.size(), movies, movieFill.log.c_str());
   };
   // The output's pixels against the frame's in the movie's window, and the bars.
   const auto check = [](size_t n, int32_t outW, int32_t outH, const MovieFill::Taken& t, const char* what) {

@@ -30,6 +30,15 @@ The filter is on the CPU: `upgrades::filter::apply` in `src/upgrades/filter/filt
 (scale3x) and 2.4 ms (scale4x) for the 854x480 widescreen frame on the Mac Studio (`-O2`, one core, 50 frames averaged;
 `none` 0.04 ms). The window's size changes only the GPU's part, the one textured quad.
 
+Two things keep it cheap (MC1-455, `docs/movies.md`):
+
+- **Only what the window shows is filtered.** In widescreen the 640 screens, the widened screens and the movies are a part of
+  the frame (`view`); that part and four pixels round it are filtered and uploaded. Scale4x looks at most two pixels away and
+  the window's linear scaling one more, so the window's picture is the same.
+- **A frame shown again isn't made again.** When the pixels, the colors and the filter are the last frame's, the textures
+  still hold its picture, and the window only draws them (a movie's picture stays for four turns of the loop at 60 a second; a
+  menu's for as long as nothing moves). A frame with full color blends or with sharp ground on is always made.
+
 ## What the scalers are
 
 Scale2x and Scale3x, as their author published the rules (Andrea Mazzoleni, <https://www.scale2x.it/algorithm.html>,
@@ -51,8 +60,14 @@ project's MIT, BSD and zlib rule, and no clean-room version has been written.
   surface is its game pixel's palette color (the original frame); `scale2x` changes pixels only beside a slanted edge;
   `none` again is the first frame byte for byte.
 
-Each has a break: Scale2x's first rule removed, the display showing the unfiltered texture, and the display filtering
-when the setting is `none`; each fails its test.
+- `pixel_filter_of_a_part_is_the_whole_frames`: noise in three colors, a part of it filtered with four pixels round it
+  against the whole frame filtered, for each filter.
+- `sdl_a_frame_shown_again_is_remade_when_its_picture_changes`: in widescreen, the same frame again, then its palette, the
+  part shown, a pixel and the filter changed one at a time: each output byte for byte the one a display just opened gives.
+
+Each has a break: Scale2x's first rule removed; the display showing the unfiltered texture, and filtering when the setting is
+`none`; the rows of a part read as if the part were the whole frame; and the display not looking at the palette, or at the part
+shown, before it shows a picture again. Each fails its test.
 
 ## Making the shots
 

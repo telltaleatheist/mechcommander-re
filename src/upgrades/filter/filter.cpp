@@ -68,18 +68,18 @@ namespace {
 // The Scale2x and Scale3x rules as their authors published them (Andrea Mazzoleni, https://www.scale2x.it/algorithm.html):
 // a pixel E with the neighbors  A B C / D E F / G H I  becomes 2x2 or 3x3 pixels, each taking a neighbor's color only
 // where two touching neighbors agree and the two across them do not. This is our own code from that description.
-inline const uint32_t* row(const uint32_t* in, int32_t w, int32_t h, int32_t y) {
+inline const uint32_t* row(const uint32_t* in, int32_t stride, int32_t h, int32_t y) {
   if (y < 0) y = 0;
   if (y >= h) y = h - 1;
-  return in + size_t(y) * size_t(w);
+  return in + size_t(y) * size_t(stride);
 }
 
-void scale2(const uint32_t* in, int32_t w, int32_t h, uint32_t* out) {
+void scale2(const uint32_t* in, int32_t stride, int32_t w, int32_t h, uint32_t* out) {
   const int32_t ow = w * 2;
   for (int32_t y = 0; y < h; ++y) {
-    const uint32_t* up = row(in, w, h, y - 1);
-    const uint32_t* mid = row(in, w, h, y);
-    const uint32_t* down = row(in, w, h, y + 1);
+    const uint32_t* up = row(in, stride, h, y - 1);
+    const uint32_t* mid = row(in, stride, h, y);
+    const uint32_t* down = row(in, stride, h, y + 1);
     uint32_t* o0 = out + size_t(y) * 2 * size_t(ow);
     uint32_t* o1 = o0 + ow;
     for (int32_t x = 0; x < w; ++x) {
@@ -97,12 +97,12 @@ void scale2(const uint32_t* in, int32_t w, int32_t h, uint32_t* out) {
   }
 }
 
-void scale3(const uint32_t* in, int32_t w, int32_t h, uint32_t* out) {
+void scale3(const uint32_t* in, int32_t stride, int32_t w, int32_t h, uint32_t* out) {
   const int32_t ow = w * 3;
   for (int32_t y = 0; y < h; ++y) {
-    const uint32_t* up = row(in, w, h, y - 1);
-    const uint32_t* mid = row(in, w, h, y);
-    const uint32_t* down = row(in, w, h, y + 1);
+    const uint32_t* up = row(in, stride, h, y - 1);
+    const uint32_t* mid = row(in, stride, h, y);
+    const uint32_t* down = row(in, stride, h, y + 1);
     uint32_t* o0 = out + size_t(y) * 3 * size_t(ow);
     uint32_t* o1 = o0 + ow;
     uint32_t* o2 = o1 + ow;
@@ -132,19 +132,22 @@ void scale3(const uint32_t* in, int32_t w, int32_t h, uint32_t* out) {
 
 }  // namespace
 
-void apply(Kind k, const uint32_t* in, int32_t width, int32_t height, std::vector<uint32_t>& out) {
+void apply(Kind k, const uint32_t* in, int32_t width, int32_t height, std::vector<uint32_t>& out, int32_t stride) {
   const int32_t n = factor(k);
+  if (stride == 0) stride = width;
   out.resize(size_t(width) * size_t(height) * size_t(n) * size_t(n));
   if (n == 1) {
-    for (size_t i = 0; i < out.size(); ++i) out[i] = in[i];
+    for (int32_t y = 0; y < height; ++y)
+      for (int32_t x = 0; x < width; ++x) out[size_t(y) * size_t(width) + size_t(x)] = in[size_t(y) * size_t(stride) + size_t(x)];
   } else if (k == Kind::scale2x) {
-    scale2(in, width, height, out.data());
+    scale2(in, stride, width, height, out.data());
   } else if (k == Kind::scale3x) {
-    scale3(in, width, height, out.data());
+    scale3(in, stride, width, height, out.data());
   } else {
-    std::vector<uint32_t> half(size_t(width) * size_t(height) * 4);
-    scale2(in, width, height, half.data());
-    scale2(half.data(), width * 2, height * 2, out.data());
+    static std::vector<uint32_t> half;
+    half.resize(size_t(width) * size_t(height) * 4);
+    scale2(in, stride, width, height, half.data());
+    scale2(half.data(), width * 2, width * 2, height * 2, out.data());
   }
 }
 

@@ -18,7 +18,7 @@ bool readLine(const std::string& name, const std::string& value);
 bool save(const std::string& path, Kind k);
 
 // The frame's RGB pixels (width x height, 0x00RRGGBB) enlarged by factor(k) into out, which is resized. The edges
-// repeat their own pixels as the neighbors outside the frame.
-void apply(Kind k, const uint32_t* in, int32_t width, int32_t height, std::vector<uint32_t>& out);
+// repeat their own pixels as the neighbors outside the frame. `stride`: the pixels from one row to the next (0: width).
+void apply(Kind k, const uint32_t* in, int32_t width, int32_t height, std::vector<uint32_t>& out, int32_t stride = 0);
 
 }  // namespace upgrades::filter

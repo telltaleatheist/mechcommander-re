@@ -54,5 +54,6 @@ uint8_t SmackSoundUseDirectSound(dsound::Device* device);
 
 namespace smk {
 extern uint32_t (*clock)();
+bool late(Smack* s);
 const uint8_t* trackData(Smack* s, int track, uint32_t* bytes);
 }

@@ -117,13 +117,57 @@ one, starts it, puts it on the screen at depth 100, and for `fullScreen` 1 holds
 - The library is the port's own decoder; its sound goes into looping buffers of the port's DirectSound; with sound,
   `SmackWait` follows the sound's play position (the next frame is due when the sound has played as far as that frame's
   place in it), and the clock when there is none or the sound has stood still for a second (MC1-330, docs/fixes.md). The
-  sound's writes: the first frame's sound whole (a second of it), the start a tenth of a second in, a late frame picked
-  up just ahead of the sound.
+  sound's writes: the first frame's sound whole (a second of it), the start a tenth of a second in, sound that comes after
+  its time left out.
+- `display` drops pictures when the computer can't keep up (next section).
 - The screen's movie: the port has one 8-bit screen in a window and full screen, so it always takes the original's
   full-screen way (straight onto the screen, no remap), with its colors put up as each frame is decoded, as the
   library's 16-bit drawing had them. Its wipes of the screen at 2 bytes a pixel wipe 1.
 - Full screen with back buffers, the original blitted the front surface to the back before the movie's frame: one
   buffer here.
+
+### A computer that can't keep up (MC1-455)
+
+A player with an older Intel laptop saw the opening and the briefing videos play slowly in widescreen, the sound going on
+and off with them, and not at 4:3 (issue #9).
+
+**Why.** The run loop showed at most one new picture a turn, and a movie's sound is read from the file with its pictures. A
+picture lasts 66.7 ms. While a turn (decode, filter, upload, draw, wait for the screen) takes less, nothing is lost. Over
+that, the movie runs slow by the difference; the second of sound every movie has written ahead is used up, and from then on
+each picture's 67 ms of sound is followed by silence until the next. So the same movie is fine just under the limit and
+stutters just over it.
+
+**What a picture cost,** the median of 40 of the opening's pictures in ms of processor time. *These are stand-ins:* an Intel
+build under Rosetta on a fast Apple computer, drawing with SDL's software renderer, not a real older Intel Mac with its
+graphics chip. Only the shares mean anything for one. Decoding a picture and its sound: 0.6 (the opening), 0.1 (an operation video).
+
+| Screen (output) | Filter | Before: filter and upload | Before: whole picture | Now: filter and upload | Now: whole picture | Now: the same picture again |
+|---|---|---|---|---|---|---|
+| 4:3 (1200x900) | none | 0 | 0.5 | 0 | 0.6 | 0.4 |
+| 4:3 (1200x900) | scale4x | 5.1 | 8.1 | 5.5 | 8.2 | 2.6 |
+| 16:10 (1440x900) | none | 0 | 3.2 | 0 | 3.3 | 3.1 |
+| 16:10 (1440x900) | scale4x | 6.0 | 9.3 | 4.2 | 7.5 | 2.7 |
+| 16:9 (1920x1080) | none | 0 | 0.9 | 0 | 0.9 | 0.7 |
+| 16:9 (1920x1080) | scale4x | 6.8 | 11.4 | 4.3 | 9.5 | 4.6 |
+
+The pixel filter with its upload is most of a picture (it is on by default, at 4:3 too), decoding almost nothing. Widescreen
+filtered the whole wide frame, a fifth to a third more pixels than 4:3, although a movie covers only part of it. And every
+turn did all of it again, up to 60 times a second for 15 pictures. What the player's own computer spends isn't known: the
+numbers don't show that it goes over 66.7 ms, only which work grows with the wide frame and what happens past the limit.
+
+**Now:**
+
+- **The sound sets the pace.** `aSmackerWindow::display` decodes up to the picture that is due by the sound and shows only
+  that one (`docs/fixes.md`). As the sound comes with the pictures read, it stays about a second ahead however long a
+  picture takes to show, up to that second.
+- **A movie without sound** (the logos, the pilots' faces) goes by the clock and drops pictures the same way while a picture
+  takes up to twice its time. Past that the clock's own rule (`SmackWait`: over a frame late, count from now) still slows it.
+- **Widescreen filters only what it shows,** and a picture shown again isn't made again (`docs/pixel-filter.md`), at 4:3 too.
+
+With every picture held 200 ms, three of the movie's (the test's stand-in for a slow computer), `mcxvid4.smk`, 24.13 s long,
+took 70.8 s of the sound device's time with one picture a turn; it takes 24.4 s now, 124 of its 362 pictures shown. The first
+8 s of `opvid1.smk` in a window took 24.0 s, two thirds of its sound samples not in their place; now 8.6 s (the last picture's
+hold with it), every sample in its place.
 
 ## Trying it
 
@@ -219,6 +263,9 @@ The decoder (`src/Smacker/smacker.cpp`) reads the format from its public descrip
   150 frames (16-bit); an operation video (8-bit) with the movies' clock at 0.8 and 1.3 times the real one; a window's
   operation video and a mission video (16-bit). Before the change, 60 to 90% of the samples were wrong in each. The 22 kHz
   mono sound is centered at the mixer's output (`dsound::mix`), 8-bit and 16-bit alike.
+- **`mcg_slow_pictures_leave_a_movie_its_sound_and_its_time`** (MC1-455): every picture takes 200 ms to show. A whole
+  briefing video on the whole screen and the first 120 frames of one in a window: the sound comes out whole, sample for
+  sample, and each takes its own time.
 - **`mcg_escape_ends_a_movie`** (MC1-45): Escape pressed (an SDL key event) after the tenth frame of the screen's
   movie: `WndProc` ends it, the next `UpdateDisplay` lets it go, no frame of it after, and the game's frames go on
   with the debug screen alone.

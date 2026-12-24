@@ -36,6 +36,9 @@ void wipeScreen() {
 
 // FIX (A): docs/fixes.md (aSmackerWindow).
 bool directDraw(const aSmackerWindow* w) { return w->fullScreen != 0; }
+
+// FIX (A): docs/fixes.md (aSmackerWindow::display).
+constexpr int32_t mostDropped = 15;
 }
 
 int32_t aSmackerWindow::init(const GuiRect* r, const GuiPoint* at) {
@@ -156,8 +159,14 @@ void aSmackerWindow::display() {
   }
   if (SmackWait(smack) == 0) {
     // FIX (A): docs/fixes.md (aSmackerWindow::display).
-    if (directDraw(this) && smack->NewPalette) application->activateSmackerPalette(smack->Palette);
-    if (doAdvance() == 0) shell.movieOver = 1;
+    for (int32_t dropped = 0;; ++dropped) {
+      if (directDraw(this) && smack->NewPalette) application->activateSmackerPalette(smack->Palette);
+      if (doAdvance() == 0) {
+        shell.movieOver = 1;
+        break;
+      }
+      if (dropped == mostDropped || !smk::late(smack) || SmackWait(smack) != 0) break;
+    }
   }
   if (!directDraw(this) && moviePane) VFX_pane_copy(moviePane, 0, 0, frame(), 0, 0, -1);
 }

@@ -313,7 +313,9 @@ players P`), which is what `mcg_network_game_two_rebuilds` (`docs/multiplayer-po
 
 ## Test state
 
-A test sets up every global it reads and puts it back. The cell-to-world tables and constants (`tileRowToWorldCoord`,
+A test sets up every global it reads and puts it back. A movie skipped with Escape leaves `shell.escapedSmackerMovie` set, and the next start in the same
+process then goes to the menu without its movies (0x0072af00, state 10; the menu clears it): the movie sound tests left it so, and
+`mcg_widescreen_full_screen_movies_fill_the_screen` after one of them saw no movies (MC1-455). They clear it now. The cell-to-world tables and constants (`tileRowToWorldCoord`,
 `tileColToWorldCoord`, `cellToWorldCoord`, `HalfMapCell`, `src/ai/move.cpp`) are zero at process start and `ScenarioMap::init` fills
 them, so `mapTileCellToWorldPos` answers (0, 0) in a world with no map and (21.3, -21.3) after a test that made one. The mech update's
 move chunk step (`WarpFactor` 0) then warped the mech 30 m and `mechupdate_with_no_pilot_...` (MC1-179) failed after any other test.

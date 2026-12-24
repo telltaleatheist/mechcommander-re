@@ -124,6 +124,11 @@ void record(const uint8_t* buffer, int64_t at, uint32_t row, uint8_t dest, uint8
   plane->dirty = true;
 }
 
+bool pending(const uint8_t* pixels) {
+  const Plane* plane = find(pixels);
+  return plane && plane->dirty;
+}
+
 void apply(const uint8_t* pixels, int64_t count, const uint8_t* colors, uint32_t* argb) {
   Plane* plane = find(pixels);
   if (plane && plane->dirty && count <= plane->count) {

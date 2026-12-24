@@ -59,6 +59,12 @@ SDL_Texture* filtered = nullptr;
 int32_t filteredFactor = 0;
 std::vector<uint32_t> filteredPixels;
 bool filterShown = false;
+SDL_Rect filteredPart{0, 0, 0, 0};  // the frame's part the filtered picture holds
+// docs/pixel-filter.md (MC1-455): what the textures hold.
+std::vector<uint8_t> shownPixels;
+uint8_t shownColors[256 * 4] = {};
+upgrades::filter::Kind shownKind = upgrades::filter::Kind::none;
+bool shownAgain = false;  // the same pixels and colors would make the same picture
 
 // FIX (A): docs/fixes.md (display: the pointer and the present queue).
 bool gameHidesPointer = false, keyFocus = false, mouseIn = false, pointerHidden = false;
@@ -267,9 +273,14 @@ void drawMenuSides(const ws::Fit& f, double perColumn) {
   SDL_RenderTextureRotated(renderer, sideTexture, &from, &right, 0.0, nullptr, SDL_FLIP_HORIZONTAL);
 }
 
+void pictureFrame();
+
 void presentWide() {
   const ws::Fit f = wideFit();
   const View at = view();
+  if (filterShown && (at.x < filteredPart.x || at.y < filteredPart.y || at.x + at.w > filteredPart.x + filteredPart.w ||
+                      at.y + at.h > filteredPart.y + filteredPart.h))
+    pictureFrame();
   const int32_t sw = at.w, sh = at.h;
   const float k = filterShown ? float(filteredFactor) : 1.0f;  // UPGRADE (pixel filter): docs/pixel-filter.md
   const SDL_FRect from{float(at.x) * k, float(at.y) * k, float(sw) * k, float(sh) * k};
@@ -376,6 +387,7 @@ bool open(const char* title, int32_t width, int32_t height, bool fullScreen) {
   texWidth = width;
   texHeight = height;
   argb.assign(size_t(width) * size_t(height), 0);
+  shownAgain = false;
   placeOnSavedDisplay();  // UPGRADE (screen): docs/screen.md
   if (fullScreen) SDL_SetWindowFullscreen(window, true);
   winput::reset();
@@ -449,9 +461,20 @@ void filterFrame(int32_t width, int32_t height) {
     if (!filtered) return;
     SDL_SetTextureScaleMode(filtered, SDL_SCALEMODE_LINEAR);
   }
-  upgrades::filter::apply(kind, argb.data(), width, height, filteredPixels);
-  SDL_UpdateTexture(filtered, nullptr, filteredPixels.data(), width * n * 4);
+  // MC1-455: only the part the window shows, and as many pixels round it as its edges are drawn from.
+  constexpr int32_t kRound = 4;
+  const View at = wide ? view() : View{0, 0, width, height, width};
+  const int32_t x0 = std::max(at.x - kRound, 0), y0 = std::max(at.y - kRound, 0);
+  filteredPart = {x0, y0, std::min(at.x + at.w + kRound, width) - x0, std::min(at.y + at.h + kRound, height) - y0};
+  upgrades::filter::apply(kind, argb.data() + size_t(y0) * size_t(width) + size_t(x0), filteredPart.w, filteredPart.h, filteredPixels, width);
+  const SDL_Rect to{x0 * n, y0 * n, filteredPart.w * n, filteredPart.h * n};
+  SDL_UpdateTexture(filtered, &to, filteredPixels.data(), to.w * 4);
   filterShown = true;
+}
+
+void pictureFrame() {
+  filterFrame(texWidth, texHeight);
+  if (!filterShown) SDL_UpdateTexture(texture, nullptr, argb.data(), texWidth * 4);
 }
 
 // UPGRADE (sharp ground): docs/sharp-terrain.md
@@ -467,6 +490,7 @@ bool sharpFrame(const uint8_t* pixels, int32_t width, int32_t height, const uint
     SDL_SetTextureScaleMode(filtered, SDL_SCALEMODE_LINEAR);
   }
   SDL_UpdateTexture(filtered, nullptr, sharpArgb.data(), width * 2 * 4);
+  filteredPart = {0, 0, width, height};
   filterShown = true;
   upgrades::sharp::noteShown(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());
   return true;
@@ -494,22 +518,30 @@ void showFrame() {
 
 void present(const uint8_t* pixels, int32_t width, int32_t height, const uint8_t* colors) {
   if (!renderer || !texture || !pixels || width != texWidth || height != texHeight) return;
-  uint32_t lut[256];
-  for (int i = 0; i < 256; ++i) {
-    const uint8_t* c = colors + i * 4;
-    lut[i] = uint32_t(c[2]) << 16 | uint32_t(c[1]) << 8 | c[0];
-  }
+  // docs/pixel-filter.md (MC1-455): a frame shown again is not made again (a movie's picture stays for several).
   const size_t n = size_t(width) * size_t(height);
-  for (size_t i = 0; i < n; ++i) argb[i] = lut[pixels[i]];
-  if (upgrades::fullcolor::on) {  // UPGRADE (full color): docs/full-color.md
-    upgrades::fullcolor::bind(pixels, int64_t(n));
-    upgrades::fullcolor::apply(pixels, int64_t(n), colors, argb.data());
+  if (upgrades::fullcolor::on) upgrades::fullcolor::bind(pixels, int64_t(n));  // UPGRADE (full color): docs/full-color.md
+  const bool blended = upgrades::fullcolor::on && upgrades::fullcolor::pending(pixels), sharp = upgrades::sharp::enabled();
+  const bool same = shownAgain && !blended && !sharp && shownKind == upgrades::filter::kind() && shownPixels.size() == n &&
+                    std::memcmp(shownColors, colors, sizeof shownColors) == 0 && std::memcmp(shownPixels.data(), pixels, n) == 0;
+  if (!same) {
+    uint32_t lut[256];
+    for (int i = 0; i < 256; ++i) {
+      const uint8_t* c = colors + i * 4;
+      lut[i] = uint32_t(c[2]) << 16 | uint32_t(c[1]) << 8 | c[0];
+    }
+    for (size_t i = 0; i < n; ++i) argb[i] = lut[pixels[i]];
+    if (upgrades::fullcolor::on) upgrades::fullcolor::apply(pixels, int64_t(n), colors, argb.data());
+    // UPGRADE (sharp ground): docs/sharp-terrain.md; a frame sharp ground composes is shown as it is, without the pixel filter
+    filterShown = false;
+    if (!(sharp && sharpFrame(pixels, width, height, lut, colors))) pictureFrame();  // UPGRADE (pixel filter): docs/pixel-filter.md
+    shownAgain = !blended && !sharp;
+    if (shownAgain) {
+      shownKind = upgrades::filter::kind();
+      std::memcpy(shownColors, colors, sizeof shownColors);
+      shownPixels.assign(pixels, pixels + n);
+    }
   }
-  SDL_UpdateTexture(texture, nullptr, argb.data(), width * 4);
-  // UPGRADE (sharp ground): docs/sharp-terrain.md; a frame sharp ground composes is shown as it is, without the pixel filter
-  filterShown = false;
-  if (!(upgrades::sharp::enabled() && sharpFrame(pixels, width, height, lut, colors)))
-    filterFrame(width, height);  // UPGRADE (pixel filter): docs/pixel-filter.md
   if (upgrades::fullcolor::on) upgrades::fullcolor::setPalette(colors);  // UPGRADE (full color): docs/full-color.md
   syncHardwareCursor(colors);  // UPGRADE (hardware cursor): docs/hardware-cursor.md
   showFrame();
@@ -575,6 +607,10 @@ bool translate(const SDL_Event& e, DisplayMessage* m) {
     case SDL_EVENT_WINDOW_DISPLAY_CHANGED:
       rememberDisplay();  // UPGRADE (screen): docs/screen.md
       applyPointer();
+      return false;
+    case SDL_EVENT_RENDER_TARGETS_RESET:
+    case SDL_EVENT_RENDER_DEVICE_RESET:
+      shownAgain = false;  // docs/pixel-filter.md (MC1-455): the textures' pixels are gone
       return false;
     case SDL_EVENT_WINDOW_EXPOSED:
       *m = DisplayMessage{WM_PAINT, 0, 0};
