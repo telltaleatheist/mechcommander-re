@@ -42,7 +42,7 @@ is its own script. Nothing here publishes: a tag, a release and the launcher's c
   it, and updates again.
 - Nothing is removed before that, and `data` and `licenses` are never emptied: a player's file may be in them. **A
   file a version no longer ships must be added, by its exact name, to `RemoveEarlierFiles`** in `installer.iss`. None
-  so far: every release from 1.0.0 to 1.1.1 was compared.
+  so far: every release from 1.0.0 to 1.1.2 was compared.
 - The next Setup, and the uninstaller, remove the half-written files (`is-*.tmp`) a stopped one left in the program's
   own folders, never in `install`. The next Setup also removes a stopped first install's uninstaller, which has an
   empty list and can't run.
@@ -80,6 +80,8 @@ package smoke ran the menus only. It now starts and wins a mission of each campa
 
 To list the calls the compiler couldn't settle by itself, build with `-g`, find the calls to `__*_chk@plt` in
 `objdump -d` and give their addresses to `addr2line -i`. gcc's `-Wstringop-overflow` names the ones that always fail.
+Two more it names can't end the game: `VFX_window_fade`'s `memset` (nothing calls it, and its length is 0 to 255: the
+first pixel always counts one color) and `loadBrainParameters`'s `memcpy` (4 bytes inside the pilot, checked at no level).
 
 ## libarchive
 
