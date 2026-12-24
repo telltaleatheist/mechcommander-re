@@ -35,6 +35,22 @@ is its own script. Nothing here publishes: a tag, a release and the launcher's c
    `--setup-appid GUID` (capitals, no braces): a stand-in AppId, title, shortcuts and family record, so it never
    meets a real install. A release's tag refuses one.
 
+**A Setup stopped part way.** Windows shutting down ends a Setup where it is, and nothing is taken back. So:
+
+- `mcg.exe` is the last file written. Until then the old game is there, with some of the new version's files beside
+  it, and updates again.
+- Nothing is removed before that, and `data` and `licenses` are never emptied: a player's file may be in them. **A
+  file a version no longer ships must be added, by its exact name, to `RemoveEarlierFiles`** in `installer.iss`. None
+  so far: every release from 1.0.0 to 1.1.1 was compared.
+- The next Setup, and the uninstaller, remove the half-written files (`is-*.tmp`) a stopped one left in the program's
+  own folders, never in `install`. The next Setup also removes a stopped first install's uninstaller, which has an
+  empty list and can't run.
+- The folder gets the game's mark before the first file, once the Setup's own check has passed it, so a first install
+  that was stopped can be finished. The mark only names the game; a copy counts as installed by its program. A Setup
+  that fails and takes its files back takes the mark too.
+- re-kit's `tools/windows/stopped_setup_cases.ps1` stops a stand-in Setup after its first, middle, last but one and
+  last file and checks all of this, with the Setup before it as the break.
+
 Names follow the launcher's `MCG-Rebuild-{tag}-<platform>` (docs/launcher.md), with the tag as `v1.0.0`; they
 change in one place (`file_stem`, `setup_stem`) when the catalog story's choice is made.
 
