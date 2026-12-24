@@ -2030,7 +2030,8 @@ AblAddr execHbGetTarget(AblAddr /*routineIdPtr*/) {
   int32_t id = ablGet32(tos);
   ablPut32(tos, 0);
   if (IsUnitOrder) {
-    MechWarrior* point = hooks.pointPilot ? hooks.pointPilot(currentGroup()) : nullptr;
+    // FIX (A): no group, no point pilot (the original reads through it, 0x00667960). docs/fixes.md.
+    MechWarrior* point = currentGroup() != nullptr && hooks.pointPilot ? hooks.pointPilot(currentGroup()) : nullptr;
     GameObject* target = lastTarget(point);
     // FIX (A): the original reads the part id through the target without a test; none leaves 0. docs/fixes.md.
     if (target) ablPut32(tos, partIdOf(target));
