@@ -33,6 +33,9 @@ struct Installed {
 Installed install(const rekit::Found& found, const std::string& out,
                   const std::function<bool(double, const std::string&)>& progress = nullptr);
 
+// MC1-459: docs/game-files.md (Setup)
+int clearUnpacked();
+
 std::string userFolder(const std::vector<std::string>& args);
 std::string defaultInstall(const std::string& user);
 std::string remembered(const std::string& user);

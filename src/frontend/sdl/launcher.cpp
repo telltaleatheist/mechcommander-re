@@ -3,6 +3,7 @@
 #include <SDL3/SDL.h>
 
 #include <algorithm>
+#include <csignal>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
@@ -13,6 +14,7 @@
 #include "rekit/hash.h"
 #include "rekit/program_record.h"
 #include "rekit/sdl/setup_serve.h"
+#include "rekit/sdl/uninstall_serve.h"
 #include "rekit/sdl/update_serve.h"
 #include "rekit/sources.h"
 
@@ -44,6 +46,7 @@ std::string program_version(const std::string& version) {
 }
 
 bool serves(const std::vector<std::string>& args) {
+  if (rekit::sdl::serves_uninstall(args)) return true;
   for (const std::string& a : args)
     if (a == "--status" || a == "--update") return true;
   return false;
@@ -134,6 +137,7 @@ rekit::Status status(const std::string& version, const std::string& folder, cons
   if (c.state != rekit::Status::kMissing) st.where = folder, st.data = c.version, st.missing = c.missing;
   st.update = rekit::sdl::served_update(src);
   st.update_failed = rekit::sdl::update_failed_words(src);
+  st.uninstall = rekit::sdl::served_uninstall();
   return st;
 }
 
@@ -141,11 +145,16 @@ int answer(const std::vector<std::string>& args) {
   const std::string version = mcg::version();
   std::string file;
   const rekit::InstallKind kind = installKind(version, rekit::self_path(), &file);
-  if (std::find(args.begin(), args.end(), "--update") != args.end()) {
+  const bool uninstall = rekit::sdl::serves_uninstall(args);  // MC1-459: docs/launcher.md
+  if (uninstall || std::find(args.begin(), args.end(), "--update") != args.end()) {
+#if !defined(_WIN32)
+    std::signal(SIGPIPE, SIG_IGN);
+#endif
     std::string user = option(args, "--write-dir");
     if (user.empty())
       if (char* pref = SDL_GetPrefPath(nullptr, mcg::program_name())) user = pref, SDL_free(pref);
     const rekit::sdl::UpdateSource src = updateSource(version, kind, file, user);
+    if (uninstall) return rekit::sdl::serve_uninstall(src, kind, user, std::vector<std::string>(args.begin() + 1, args.end()));
     size_t at = 0;
     while (at < args.size() && args[at] != "--update") ++at;
     return rekit::sdl::serve_update(src, kind, user, std::vector<std::string>(args.begin() + static_cast<long>(at) + 1, args.end()));

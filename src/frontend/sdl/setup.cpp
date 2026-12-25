@@ -3,6 +3,7 @@
 #include <SDL3/SDL.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cctype>
 #include <cstdio>
 #include <cstring>
@@ -10,8 +11,14 @@
 #include <fstream>
 #include <map>
 #include <memory>
+#include <random>
 #include <set>
 #include <system_error>
+
+#if !defined(_WIN32)
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
 
 #include "build_info.h"
 #include "frontend/sdl/compact.h"
@@ -19,6 +26,7 @@
 #include "rekit/archive.h"
 #include "rekit/disc.h"
 #include "rekit/files.h"
+#include "rekit/folder_update.h"
 #include "rekit/hash.h"
 #include "rekit/sdl/pickers.h"
 #include "rekit/sdl/setup_serve.h"
@@ -166,6 +174,37 @@ std::string under(const std::string& path, const std::string& root) {
   return path.substr(root.size());
 }
 
+// docs/game-files.md (A disc image unpacked)
+constexpr const char* kUnpacked = "rekit-mcg-unpack-";
+constexpr const char* kUnpackedBefore = "rekit-mcg-disc-";
+
+struct UnpackFolder {
+  fs::path at;
+  std::unique_ptr<rekit::FolderLock> held;
+
+  bool make(const fs::path& temp) {
+    std::random_device random;
+    for (int tries = 0; tries < 20; ++tries) {
+      std::error_code ec;
+      const fs::path p = temp / (kUnpacked + std::to_string(random()));
+      if (!fs::create_directory(p, ec)) {
+        if (ec) return false;
+        continue;
+      }
+      fs::permissions(p, fs::perms::owner_all, ec);
+      bool busy = false;
+      held = rekit::FolderLock::take(p.string(), &busy);
+      if (held || (!busy && fs::is_directory(p, ec))) return at = p, true;
+    }
+    return false;
+  }
+  ~UnpackFolder() {
+    std::error_code ec;
+    held.reset();
+    if (!at.empty()) fs::remove_all(at, ec);
+  }
+};
+
 std::string visitDisc(const std::string& path, const std::string& root, const Visit& visit) {
   rekit::Disc disc;
   std::string error;
@@ -212,30 +251,22 @@ std::string visitFound(const rekit::Found& found, const Visit& visit) {
       std::string why;
       const std::string temp = rekit::temp_folder(&why);
       if (temp.empty()) return "There is no temporary folder (" + why + ").";
-      const fs::path dir = fs::path(temp) / ("rekit-mcg-disc-" + std::to_string(SDL_GetCurrentThreadID()));
-      fs::remove_all(dir, ec);
-      fs::create_directories(dir, ec);
-      const fs::path image = dir / fs::path(s.entry).filename();
+      UnpackFolder unpack;
+      if (!unpack.make(temp)) return "Could not make a folder in " + temp + " to unpack the disc image.";
+      const fs::path image = unpack.at / fs::path(s.entry).filename();
       uint64_t needed = 0, free = 0;
-      if (e.size > 0 && !rekit::has_room(dir.string(), e.size, &needed, &free)) {
-        fs::remove_all(dir, ec);
+      if (e.size > 0 && !rekit::has_room(unpack.at.string(), e.size, &needed, &free))
         return "There isn't room to unpack the disc image (" + std::to_string(needed >> 20) + " MB needed, " +
                std::to_string(free >> 20) + " MB free).";
-      }
       {
         std::ofstream out(image, std::ios::binary);
         std::vector<uint8_t> buf(1 << 20);
         for (int64_t n; (n = chain.back()->read(buf.data(), buf.size())) != 0;) {
-          if (n < 0 || !out.write(reinterpret_cast<const char*>(buf.data()), n)) {
-            out.close();
-            fs::remove_all(dir, ec);
+          if (n < 0 || !out.write(reinterpret_cast<const char*>(buf.data()), n))
             return n < 0 ? "That archive is damaged (" + chain.back()->error() + ")." : "Could not unpack the disc image.";
-          }
         }
       }
-      const std::string result = visitDisc(image.string(), found.root, visit);
-      fs::remove_all(dir, ec);
-      return result;
+      return visitDisc(image.string(), found.root, visit);
     }
     auto inner = std::make_unique<rekit::ArchiveReader>();
     if (!inner->open_stream(chain.back()->entry_stream())) return "Could not open " + s.entry + " (" + inner->error() + ").";
@@ -575,6 +606,46 @@ Installed install(const rekit::Found& found, const std::string& out,
   return r;
 }
 
+int clearUnpacked() {
+  const std::string temp = rekit::temp_folder();
+  std::error_code ec;
+  std::vector<fs::path> left;
+  if (temp.empty()) return 0;
+  for (fs::directory_iterator it(temp, fs::directory_options::skip_permission_denied, ec), end; !ec && it != end; it.increment(ec)) {
+    std::error_code e;
+#if !defined(_WIN32)
+    struct stat st{};
+    if (::lstat(it->path().c_str(), &st) != 0 || st.st_uid != ::geteuid()) continue;
+#endif
+    if (!it->is_symlink(e) && it->is_directory(e)) left.push_back(it->path());
+  }
+  int gone = 0;
+  for (const fs::path& p : left) {
+    std::error_code e;
+    std::unique_ptr<rekit::FolderLock> held;
+    const auto named = [&p](const std::string& prefix) {
+      const fs::path::string_type n = p.filename().native(), want = fs::path(prefix).native();
+      return n.size() > want.size() && n.compare(0, want.size(), want) == 0 &&
+             std::all_of(n.begin() + long(want.size()), n.end(), [](auto c) { return c >= '0' && c <= '9'; });
+    };
+    if (named(kUnpackedBefore)) {
+      fs::file_time_type last = fs::last_write_time(p, e);
+      for (fs::directory_iterator it(p, e), end; !e && it != end; it.increment(e)) last = std::max(last, it->last_write_time(e));
+      if (e || fs::file_time_type::clock::now() - last < std::chrono::hours(1)) continue;
+    } else if (named(kUnpacked)) {
+      bool busy = false;
+      if (!(held = rekit::FolderLock::take(p.string(), &busy))) continue;
+#if defined(_WIN32)
+      held.reset();
+#endif
+    } else {
+      continue;
+    }
+    gone += fs::remove_all(p, e) > 0 && !e;
+  }
+  return gone;
+}
+
 std::string userFolder(const std::vector<std::string>& args) {
   const std::string given = option(args, "--write-dir");
   if (!given.empty()) return given;
@@ -623,6 +694,7 @@ rekit::sdl::Game kitGame() {
   g.program = kProgram;
   g.rules = rules(), g.hints = hints();
   g.version = mcg::version();
+  g.file_list.on = true;  // MC1-459: docs/game-files.md (Setup)
   g.find_show = "the disc, its image (.nrg, .iso, or a .zip holding one) or the folder where it is installed";
   g.describe = [](const rekit::Found& f) {
     const std::string which = f.version.empty() ? "" : " (version " + f.version + ")";
@@ -672,6 +744,7 @@ bool serves(const std::vector<std::string>& args) {
 }
 
 int answer(const std::vector<std::string>& args) {
+  clearUnpacked();
   rekit::sdl::unattended() = [] { return unattendedRun(); };
   const auto at = std::find(args.begin(), args.end(), "--setup");
   const std::vector<std::string> rest(at + 1, args.end());

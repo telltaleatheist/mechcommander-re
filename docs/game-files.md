@@ -109,8 +109,8 @@ recipe"), in `src/frontend/sdl/setup.cpp`. Nothing of it is the original's.
   (`mcg-install.txt`) and the kit's record of the files (`rebuild-files.sha256`).
 - **Sources:** a folder of the disc's files, a disc image (`.nrg`, `.iso`, `.cue`/`.bin`), or an archive holding
   either (the reference `.zip` holds the `.nrg`). An image inside an archive is unpacked to the temporary folder, read
-  and deleted. The files read from an image have its ISO 9660 names (`README.TXT` where the folder has `Readme.txt`);
-  the game finds files in any case. Two more sources (MC1-431, docs/compact.md): archive.org's `MCGold.rar` (a `.rar`
+  and deleted (A disc image unpacked, below). The files read from an image have its ISO 9660 names (`README.TXT` where
+  the folder has `Readme.txt`); the game finds files in any case. Two more sources (MC1-431, docs/compact.md): archive.org's `MCGold.rar` (a `.rar`
   holding `MCGold.iso`; its `MCX.EXE`, SHA-256 `aa0695039dad...bafe`, has the no-CD patch's 6 bytes at 0x158f45 and counts
   as 2.99.7.2601), and our compact original (a `.tar.xz` that begins with `mcg-compact.txt`).
 - **Where:** the install goes into `install/` in the player's folder (the one saves and settings use, or `--write-dir`),
@@ -122,6 +122,16 @@ recipe"), in `src/frontend/sdl/setup.cpp`. Nothing of it is the original's.
   with a message). `--setup` opens it again; `--setup --search`, `--look` and `--install` answer a launcher without a
   window, and `--status` says so (`"setup": 1`) along with the player's folder, which it names without making it (the
   path SDL's `SDL_GetPrefPath` gives, worked out from the environment: `SDL_GetPrefPath` creates the folder).
+- **Picking the file:** PICK A FILE and PICK A FOLDER open the system's file window. Where that is no use (a controller
+  in hand, the Steam Deck's game mode, no desktop, a window that can't open) the setup shows the kit's own list
+  (`file_list.on`, MC1-459; the kit's DESIGN.md, The kit's own file list): folders, disc images, archives and `MCX.EXE`.
+  With it on, the setup's search also looks on USB drives. No download is offered, so the screen has no DOWNLOAD THEM.
+- **A disc image unpacked** (up to about 660 MB) is in a folder of its own in the temporary folder,
+  `rekit-mcg-unpack-<number>`, held by a lock (the kit's `FolderLock`) while it is read. A setup that ended half way
+  leaves it: the next start of the game or its setup (`clearUnpacked`) removes every such folder that nothing holds and
+  that is this user's. On a disk without locks nothing can be told, so nothing is removed. 1.1.2 and earlier named it
+  `rekit-mcg-disc-<number>` and held nothing: one of those goes when nothing in it changed for an hour. `--status`
+  removes nothing.
 - **Whole:** a copy is ready when it has `MCX.EXE`, the five fast files, `system.cfg`, `data/art/art.pak`,
   `data/sprites/sprites.pak` and `data/tiles/gtiles90.pak`; with some of them it is incomplete (`--status` lists what
   is missing), with none it is missing.

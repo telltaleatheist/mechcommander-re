@@ -72,6 +72,8 @@ void usage() {
       "  --version              print the version and quit\n"
       "  --status               print the launcher contract's JSON (the game files, the version) and quit\n"
       "  --update --to TAG      update this copy to the release TAG, as the launcher asks (no window)\n"
+      "  --uninstall [--remove-saves]  remove this copy, installed by the launcher or by its Windows Setup; your saves and\n"
+      "                         settings stay without --remove-saves (no window; only as the first option)\n"
       "  --help                 this text\n"
       "\n"
       "  Anything else goes to the game as its own command line: -mission N, + N, -network ADDRESS, -load FILE.\n",
@@ -279,6 +281,7 @@ int main(int argc, char** argv) {
     if (!options.commandLine.empty()) options.commandLine += ' ';
     options.commandLine += a;
   }
+  sdlfe::setup::clearUnpacked();  // MC1-459: docs/game-files.md (Setup)
   if (options.gameDir.empty()) {
     const int exit = sdlfe::setup::resolve(std::vector<std::string>(argv + 1, argv + argc), &options.gameDir);
     if (exit >= 0) return exit;

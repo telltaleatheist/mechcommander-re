@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -28,6 +29,7 @@
 #include "upgrades/configure/configure.h"
 #if !defined(_WIN32)
 #include <sys/wait.h>
+#include <unistd.h>
 #endif
 #if REKIT_HAVE_LIBARCHIVE
 #include <archive.h>
@@ -263,8 +265,85 @@ TEST(setup_installs_from_a_zip_an_image_and_an_image_in_a_zip) {
         if (!filesIn(out).count(w)) std::printf("  %s: %s missing\n", name, w.c_str());
     EXPECT(r.ok && installed(out));
   }
-  // The image unpacked for its reading is gone afterwards.
-  EXPECT(!fs::exists(fs::path(rekit::temp_folder()) / ("rekit-mcg-disc-" + std::to_string(SDL_GetCurrentThreadID()))));
+}
+
+// MC1-459: the disc image a stopped setup unpacked goes at the next start, never one still being read.
+namespace {
+struct TempAt {
+  static constexpr const char* kName =
+#if defined(_WIN32)
+      "TMP";
+#else
+      "TMPDIR";
+#endif
+  std::string before;
+  bool had = false;
+  static void set(const std::string& v) {
+#if defined(_WIN32)
+    _putenv_s(kName, v.c_str());
+#else
+    v.empty() ? unsetenv(kName) : setenv(kName, v.c_str(), 1);
+#endif
+  }
+  explicit TempAt(const fs::path& to) {
+    if (const char* v = std::getenv(kName)) before = v, had = true;
+    set(to.string());
+  }
+  ~TempAt() { set(had ? before : ""); }
+};
+std::vector<fs::path> unpackedIn(const fs::path& temp) {
+  std::vector<fs::path> v;
+  for (const auto& e : fs::directory_iterator(temp))
+    if (e.path().filename().string().rfind("rekit-mcg-unpack-", 0) == 0) v.push_back(e.path());
+  return v;
+}
+}  // namespace
+
+TEST(setup_clears_what_a_stopped_unpack_left) {
+  const fs::path d = scratch("setup_unpack_left"), temp = d / "temp";
+  fs::create_directories(temp);
+  const TempAt at(temp);
+  EXPECT(fs::equivalent(rekit::temp_folder(), temp));
+  Files disc;
+  for (const std::string& f : discFiles()) disc[f] = content(f);
+  put(d / "image.zip", writeArchive("zip", {{"MCG.ISO", writeArchive("iso9660", disc)}}));
+  const rekit::Found f = rekit::find_source((d / "image.zip").string(), S::rules());
+  EXPECT(f.game == "mcg");
+  // In use: another start leaves it, and the install goes on to its end. Then nothing is left.
+  bool held = true;
+  int asked = 0;
+  const S::Installed r = S::install(f, (d / "out").string(), [&](double, const std::string&) {
+    held = held && unpackedIn(temp).size() == 1 && S::clearUnpacked() == 0 && unpackedIn(temp).size() == 1;
+    ++asked;
+    return true;
+  });
+  EXPECT(r.ok && installed(d / "out") && asked > 10 && held && unpackedIn(temp).empty());
+  // Canceled: nothing left either.
+  EXPECT(S::install(f, (d / "stopped").string(), [](double, const std::string&) { return false; }).cancelled && unpackedIn(temp).empty());
+#if !defined(_WIN32)
+  // Killed half way.
+  if (const pid_t child = fork(); child == 0) {
+    S::install(f, (d / "killed").string(), [](double, const std::string&) -> bool { _exit(0); });
+    _exit(1);
+  } else {
+    int status = -1;
+    EXPECT(waitpid(child, &status, 0) == child && WIFEXITED(status) && WEXITSTATUS(status) == 0);
+  }
+  EXPECT(unpackedIn(temp).size() == 1 && fs::exists(unpackedIn(temp).at(0) / "MCG.ISO"));
+#else
+  put(temp / "rekit-mcg-unpack-77" / "MCG.ISO", "an image");
+#endif
+  // Another program's, a player's, and an earlier version's: that one only when nothing wrote in it for an hour.
+  put(temp / "rekit-mcg-unpack-notes" / "a.txt", "a player's"), put(temp / "rekit-mcg-unpack-5", "a file");
+  put(temp / "rekit-other-5" / "a.txt", "another's");
+  put(temp / "rekit-mcg-disc-11" / "MCG.ISO", "being read"), put(temp / "rekit-mcg-disc-12" / "MCG.ISO", "left");
+  const auto old = fs::file_time_type::clock::now() - std::chrono::hours(3);
+  fs::last_write_time(temp / "rekit-mcg-disc-12" / "MCG.ISO", old), fs::last_write_time(temp / "rekit-mcg-disc-12", old);
+  EXPECT(S::clearUnpacked() == 2);
+  std::set<std::string> left;
+  for (const auto& e : fs::directory_iterator(temp)) left.insert(e.path().filename().string());
+  EXPECT((left == std::set<std::string>{"rekit-mcg-disc-11", "rekit-mcg-unpack-5", "rekit-mcg-unpack-notes", "rekit-other-5"}));
+  EXPECT(S::clearUnpacked() == 0);
 }
 
 // MC1-431: the compact original (docs/compact.md). A tar whose first entry is the manifest installs as the disc does: a
@@ -625,6 +704,32 @@ TEST(mcg_plain_start_with_no_files_opens_the_setup) {
   out = runIn(d / "here", "", "--status --write-dir '" + user + "'", status);
   EXPECT(status == 0 && out.find("\"state\": \"missing\"") != std::string::npos && out.find("\"setup\": 1") != std::string::npos);
 }
+
+#if REKIT_HAVE_LIBARCHIVE
+// MC1-459: with no system file window (SDL's dummy driver has none) PICK A FILE opens the kit's own list, and the game is
+// picked in it. What a stopped unpack left is gone at both starts.
+TEST(mcg_setup_picks_the_image_in_its_own_file_list) {
+  const fs::path d = scratch("setup_own_list"), down = d / "places/downloads", temp = d / "temp";
+  fs::create_directories(d / "here"), fs::create_directories(d / "home"), fs::create_directories(d / "places/home"), fs::create_directories(temp);
+  Files disc;
+  for (const std::string& f : discFiles()) disc[f] = content(f);
+  put(down / "My disc.zip", writeArchive("zip", {{"MCG.ISO", writeArchive("iso9660", disc)}}));
+  put(down / "notes.txt", "not shown");
+  fs::last_write_time(down / "My disc.zip", fs::file_time_type::clock::now() - std::chrono::hours(1));
+  const std::string env = "REKIT_SEARCH_HOME='" + (d / "home").string() + "' REKIT_PLACES='" + (d / "places").string() + "' REKIT_DISC_DRIVES='" + (d / "none").string() + "' TMPDIR='" + temp.string() + "' ";
+  const std::string user = (d / "user").string();
+  int status = -1;
+  put(temp / "rekit-mcg-unpack-1" / "MCG.ISO", "left");
+  std::string out = runIn(d / "here", env + "REKIT_SETUP_FRAMES=2000 REKIT_SETUP_NAV=next,press,next,press,press,next,next,press ", "--setup --write-dir '" + user + "'", status);
+  const bool listed = out.find("list places: Home, Downloads") != std::string::npos && out.find(": My disc.zip") != std::string::npos;
+  EXPECT(listed && status == 0 && installed(d / "user/install") && unpackedIn(temp).empty());
+  EXPECT(out.find("DOWNLOAD THEM") == std::string::npos && out.find("PICK A FILE") != std::string::npos);
+  if (!listed || status != 0) std::printf("exit %d\n%s\n", status, out.c_str());
+  put(temp / "rekit-mcg-unpack-2" / "MCG.ISO", "left");
+  runIn(d / "here", "TMPDIR='" + temp.string() + "' ", "--game '" + (d / "none").string() + "' --frames 1 --write-dir '" + user + "'", status);
+  EXPECT(unpackedIn(temp).empty());
+}
+#endif
 
 // --status is the launcher's ask: it names the player's folder and the copy set up there, but makes nothing.
 TEST(mcg_status_without_a_write_dir_writes_nothing) {

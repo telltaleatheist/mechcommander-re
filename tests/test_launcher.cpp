@@ -17,12 +17,15 @@
 #include "rekit/hash.h"
 #include "rekit/manifest.h"
 #include "rekit/player_files.h"
+#include "rekit/program_record.h"
+#include "rekit/sdl/uninstall_serve.h"
 #include "rekit/sdl/update_serve.h"
 #include "rekit/status.h"
 #include "rekit/update.h"
 #include "test_keys.h"
 
 #if !defined(_WIN32)
+#include <sys/wait.h>
 #include <unistd.h>
 #endif
 
@@ -206,6 +209,53 @@ TEST(launcher_updates_from_a_served_release) {
   }
   EXPECT(backed_cfg && backed_save);
   EXPECT(read(user / rekit::kUpdateNoteName).find("agent=launcher") != std::string::npos);
+}
+#endif
+
+#if !defined(_WIN32)  // Windows's own helper: the kit's tests
+// MC1-459: a release's copy the launcher installed in a folder of its own, asked --uninstall: what the launcher installed
+// goes, with its record; what the player put beside it, their saves and settings and the game's files stay. The program
+// itself says it serves it, and refuses for a copy the launcher didn't install.
+TEST(launcher_uninstall_removes_what_was_installed_and_keeps_the_players) {
+  for (const bool saves : {false, true}) {
+    const fs::path d = scratch(saves ? "launcher_uninstall_saves" : "launcher_uninstall"), copy = d / "MechCommander Gold Rebuild", user = d / "user";
+    std::string error;
+    fs::create_directories(copy);
+    fs::copy_file(MCG_PROGRAM, copy / "mcg");
+    put(copy / "data/rules.txt", "ours");
+    EXPECT(rekit::write_manifest(copy.string(), {}, nullptr, &error));
+    put(copy / "taxes.pdf", "the player's"), put(copy / "data/notes.txt", "the player's too"), put(copy / "install/MCX.EXE", "MZ");
+    put(user / "mcg.cfg", "bugfixes = 1\n"), put(user / "data/savegame/A.sav", "progress"), put(user / "install/MCX.EXE", "MZ");
+    const auto run = [&](const std::string& args, std::string* out) {
+      out->clear();
+      int code = -1;
+      if (FILE* pipe = popen(("SDL_VIDEO_DRIVER=dummy SDL_AUDIO_DRIVER=dummy '" + (copy / "mcg").string() + "' " + args + " 2>/dev/null").c_str(), "r")) {
+        for (int c; (c = std::fgetc(pipe)) != EOF;) out->push_back(char(c));
+        code = pclose(pipe);
+      }
+      return WIFEXITED(code) ? WEXITSTATUS(code) : -1;
+    };
+    const auto whole = [&] { return fs::exists(copy / "mcg") && read(copy / "data/rules.txt") == "ours" && read(user / "data/savegame/A.sav") == "progress" && fs::exists(user / "mcg.cfg"); };
+    const std::string to = "--write-dir '" + user.string() + "'";
+    std::string out;
+    rekit::Status s;
+    rekit::UpdateMessage m;
+    EXPECT(run("--status " + to, &out) == 0 && rekit::parse_status(out, &s, &error) && s.uninstall == rekit::kServedUninstall);
+    EXPECT(run("--uninstall --remove-saves " + to, &out) == 2 && rekit::parse_update_message(out, &m) && m.done && !m.ok && !m.why.empty() && whole());
+    EXPECT(run(to + " --uninstall", &out) == 2 && out.empty() && whole());  // only as the first option
+
+    const std::string file = L::releaseFile(rekit::InstallKind::kFolder);
+    rekit::sdl::UpdateSource src = L::updateSource("mcg-v1.2.0", rekit::InstallKind::kFolder, file, user.string());
+    src.target = copy.string(), src.marker = "mcg";
+    const std::vector<std::string> args = saves ? std::vector<std::string>{"--remove-saves"} : std::vector<std::string>{};
+    std::fflush(stdout);
+    EXPECT(rekit::sdl::serve_uninstall(src, rekit::InstallKind::kFolder, user.string(), args) == 2 && whole());  // no launcher's record
+    put(copy / rekit::kInstalledMark, "game=mcg\ntag=mcg-v1.2.0\nfile=x\nsha256=x\nfrom=github\n");
+    EXPECT(rekit::sdl::serve_uninstall(src, rekit::InstallKind::kFolder, user.string(), args) == 0);
+    for (const char* gone : {"mcg", "data/rules.txt", rekit::kFilesManifest, rekit::kInstalledMark}) EXPECT(!fs::exists(copy / gone));
+    EXPECT(read(copy / "taxes.pdf") == "the player's" && read(copy / "data/notes.txt") == "the player's too" && fs::exists(copy / "install/MCX.EXE"));
+    EXPECT(fs::exists(user / "install/MCX.EXE") && fs::exists(user / "mcg.cfg") == !saves && fs::exists(user / "data/savegame/A.sav") == !saves);
+  }
 }
 #endif
 

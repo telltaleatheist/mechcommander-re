@@ -1,7 +1,7 @@
 # The launcher contract (MC1-304)
 
-`mcg --status` and `mcg --update --to <tag>` answer the launcher before anything else starts: no window, no sound.
-The code is `src/frontend/sdl/launcher.{h,cpp}`; `main.cpp` hands the arguments over first. The contract itself is the
+`mcg --status`, `mcg --update --to <tag>` and `mcg --uninstall` answer the launcher before anything else starts: no
+window, no sound. The code is `src/frontend/sdl/launcher.{h,cpp}`; `main.cpp` hands the arguments over first. The contract itself is the
 setup kit's (`extern/re-kit/DESIGN.md`, The launcher contract); this page says what mcg supplies.
 
 ## Names
@@ -40,6 +40,16 @@ and only what its files record or the new release names is touched (BT-250; the 
 `main` calls `rekit::sdl::mend_update_at_start` first, before `--status` or any other answer: an update that stopped
 before the program was swapped is put back, one after it is finished, and a game file the player had changed goes to
 `kept files`. It is said on stderr and in `update.log` in the player's folder. With no such update nothing is written.
+
+## --uninstall
+
+`--uninstall [--remove-saves]`, as the first option, is the kit's `serve_uninstall` (`rekit/sdl/uninstall_serve.h`,
+MC1-459); `--status` says `"uninstall": 1`. A copy the launcher installed (its record, `rebuild-game.txt`, above the
+program) goes: the app, the AppImage, or in a plain folder the files `rebuild-files.sha256` names. A Windows Setup's copy
+goes through its own uninstaller. Any other copy is refused, with nothing removed. What the player added to the folder
+stays, and so do the game's files (`install/`), their saves and settings (the write folder). `--remove-saves` takes
+`mcg.cfg` and `data/savegame` from the write folder too, what an update backs up; nothing else there. On Windows a helper
+does it once the program has ended. A launcher that has gone doesn't stop an update or a removal half way (`SIGPIPE`).
 
 ## The files record
 
