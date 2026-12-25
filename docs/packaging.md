@@ -67,6 +67,27 @@ is its own script. Nothing here publishes: a tag, a release and the launcher's c
 Names follow the launcher's `MCG-Rebuild-{tag}-<platform>` (docs/launcher.md), with the tag as `v1.0.0`; they
 change in one place (`file_stem`, `setup_stem`) when the catalog story's choice is made.
 
+## The Linux release's system
+
+A program asks for the glibc and the C++ library it was built with, or newer: one built on Ubuntu 24.04 doesn't start
+on Ubuntu 22.04 or Debian 12. So the Linux packages of a release are built in the setup kit's Ubuntu 22.04 base, a
+system in a folder (re-kit's `tools/linux/build_base.sh` and `docs/linux-base.md`, from its commit e086c05; a
+checkout of the kit's own until `extern/re-kit` is pinned that far):
+
+    BASE="<kit>/tools/linux/build_base.sh <folder> --show DIR --show SDL --show GAME"
+    <kit>/tools/linux/build_base.sh <folder> make <folder for its packages>      # once
+    $BASE run tools/deps/build_archive.sh linux                                  # here too: not one built on 24.04
+    $BASE run python3 -I tools/build_package.py --sdl SDL --label mcg-vX.Y.Z --game GAME --installer --appimage-tools DIR
+    <kit>/tools/linux/build_base.sh <folder> check <the AppImage, unpacked>      # nothing newer than the base's glibc
+
+`check` doesn't say that a package starts. **Before a release, start the AppImage itself, not its unpacked folder,**
+hidden on clean copies of Ubuntu 22.04, Debian 12 and Ubuntu 24.04, not in the base, which has every library.
+
+The copies need a screen of their own (Xvfb, `SDL_VIDEO_DRIVER=x11`). A mission of each campaign, started and won, as the
+smoke does it (`check_missions`: `mis0101`, `mcx0101`, and its script):
+
+    SDL_AUDIO_DRIVER=dummy <the AppImage> --game GAME --write-dir DIR --mission mis0101 --script FILE.txt
+
 ## Checked C calls (Linux)
 
 The Linux packages are built by Ubuntu's gcc, which turns on glibc's checked calls (`_FORTIFY_SOURCE=3`) in any
